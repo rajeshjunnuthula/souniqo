@@ -13,7 +13,7 @@
 This document supersedes version 2.0 (written under the earlier working name SonicFlow). The product owner made these decisions on 2026-12-18:
 
 1. **Web only.** The native app (`apps/mobile`, React Native, Expo, Expo build services, secure-storage token handling and the native audio adapter) is removed from scope. Authentication is cookie based. A PWA ("Add to Home Screen") is possible later, and a native app could be added later as `apps/mobile` without restructuring the monorepo.
-2. **No Kafka.** Kafka, topics, consumer groups and the transactional outbox table are removed. Durable playback events live in PostgreSQL (`playback_events`), are processed by BullMQ jobs, and a periodic sweeper job re-enqueues any event that was not processed. Old Phase 5 (Kafka) is deleted, so old Phase 6 is now Phase 5 and old Phase 7 is now Phase 6.
+2. **No Kafka.** Kafka, topics, consumer groups and the transactional outbox table are removed. Durable playback events live in PostgreSQL (`playbackEvents`), are processed by BullMQ jobs, and a periodic sweeper job re-enqueues any event that was not processed. Old Phase 5 (Kafka) is deleted, so old Phase 6 is now Phase 5 and old Phase 7 is now Phase 6.
 3. **Approved decisions.** Prisma is the approved ORM (ADR-005 is Accepted). Authentication is email + password (Argon2id) with short-lived access tokens and rotating refresh sessions delivered in HttpOnly cookies.
 4. **Hosting.** Web on Vercel (Hobby plan, personal non-commercial use). API and worker run as **one process** on a Google Cloud Always Free e2-micro VM, with a flag to split the worker out later. Render's free web service is the fallback.
 5. **Phase 1 scope narrowed.** Only `apps/web`, `apps/api`, `apps/worker`, `packages/config` and `packages/contracts` are created at first. Other packages are added when a feature first needs them.
@@ -333,15 +333,15 @@ All modules initially live inside one NestJS backend application and use explici
 
 | Module | Responsibility | Main tables/services |
 |---|---|---|
-| `AuthModule` | Register, login, refresh, logout, device sessions | `users`, `user_sessions` |
-| `UsersModule` | User profile, preferences, settings | `users`, `user_preferences` |
+| `AuthModule` | Register, login, refresh, logout, device sessions | `users`, `userSessions` |
+| `UsersModule` | User profile, preferences, settings | `users`, `userPreferences` |
 | `CatalogModule` | Search, track details, trending, metadata cache | `tracks`, provider adapter, Redis |
 | `MusicProvidersModule` | Audius client and normalized provider interface | `MusicProvider`, `AudiusProvider` |
-| `LibraryModule` | Likes, saved tracks and playlists | `playlists`, `playlist_tracks`, `user_track_likes` |
-| `PlaybackModule` | Playback URL resolution and playback sessions | `playback_sessions`, provider adapter |
-| `ListeningEventsModule` | Event validation, idempotency, durable insert, job enqueue | `playback_events`, BullMQ |
-| `RecommendationsModule` | Candidate generation, ranking, cache, vector retrieval later | `user_preferences`, `recommendation_items`, `track_embeddings` |
-| `AiModule` | Gemini request orchestration, schemas, rate limits and fallback | Gemini adapter, `ai_usage`, optional response cache |
+| `LibraryModule` | Likes, saved tracks and playlists | `playlists`, `playlistTracks`, `userTrackLikes` |
+| `PlaybackModule` | Playback URL resolution and playback sessions | `playbackSessions`, provider adapter |
+| `ListeningEventsModule` | Event validation, idempotency, durable insert, job enqueue | `playbackEvents`, BullMQ |
+| `RecommendationsModule` | Candidate generation, ranking, cache, vector retrieval later | `userPreferences`, `recommendationItems`, `trackEmbeddings` |
+| `AiModule` | Gemini request orchestration, schemas, rate limits and fallback | Gemini adapter, `aiUsage`, optional response cache |
 | `HealthModule` | Liveness/readiness endpoints | dependency health checks |
 
 ### Module dependency direction
@@ -417,7 +417,7 @@ sequenceDiagram
   Provider->>Audius: Resolve stream endpoint
   Audius-->>Provider: Playable redirect / URL / availability
   Provider-->>API: Normalized PlaybackResolution
-  API->>DB: Insert playback_session
+  API->>DB: Insert playbackSession
   API-->>Client: sessionId + streamUrl + track metadata
   Client->>CDN: Stream audio directly
   CDN-->>Client: Audio bytes
@@ -442,34 +442,34 @@ flowchart TD
   B --> C[Authenticate and validate session ownership]
   C --> D{Duplicate idempotency key?}
   D -- Yes --> E[Return previously accepted result]
-  D -- No --> F[Insert playback_events row\nunique idempotency key, processed_at NULL]
+  D -- No --> F[Insert playbackEvents row\nunique idempotency key, processedAt NULL]
   F --> G[Commit transaction]
   G --> H[Return 202 Accepted]
   G --> I[Enqueue BullMQ job\njobId = event id]
   I --> J[Event processor in worker]
-  J --> K[One DB transaction:\ninsert processed_events row\nupdate daily_track_stats and preference signals\nset processed_at]
+  J --> K[One DB transaction:\ninsert processedEvents row\nupdate dailyTrackStats and preference signals\nset processedAt]
   K --> L[Enqueue recommendation refresh]
-  L --> M[Recommendation worker updates recommendation_items and Redis cache]
-  S[Sweeper job runs periodically] --> T[Find playback_events with processed_at NULL older than threshold]
+  L --> M[Recommendation worker updates recommendationItems and Redis cache]
+  S[Sweeper job runs periodically] --> T[Find playbackEvents with processedAt NULL older than threshold]
   T --> I
 ```
 
 #### Durability and idempotency requirements
 
-- The `playback_events` row is the durable record. It is inserted in a PostgreSQL transaction together with its unique idempotency key. The API returns `202 Accepted` once the row is committed.
+- The `playbackEvents` row is the durable record. It is inserted in a PostgreSQL transaction together with its unique idempotency key. The API returns `202 Accepted` once the row is committed.
 - After the commit, the API enqueues a BullMQ job whose **job ID is the event ID**. If Redis is unavailable at that moment, the API still returns success. The event is safe in PostgreSQL and the sweeper will enqueue it later.
-- A periodic **sweeper job** selects events where `processed_at IS NULL` and `received_at` is older than a threshold, and re-enqueues them. The sweeper interval and threshold are configuration values. Keep the interval modest (for example every few minutes) because repeating jobs consume Redis commands on a free tier.
-- BullMQ job IDs only deduplicate while the job still exists in Redis, and jobs can be delivered more than once. Therefore **processors must be idempotent in the database**: in a single transaction, insert `(consumer_name, event_id)` into `processed_events` with `ON CONFLICT DO NOTHING`; only when a row was inserted apply the aggregate updates and set `processed_at`.
+- A periodic **sweeper job** selects events where `processedAt IS NULL` and `receivedAt` is older than a threshold, and re-enqueues them. The sweeper interval and threshold are configuration values. Keep the interval modest (for example every few minutes) because repeating jobs consume Redis commands on a free tier.
+- BullMQ job IDs only deduplicate while the job still exists in Redis, and jobs can be delivered more than once. Therefore **processors must be idempotent in the database**: in a single transaction, insert `(consumerName, eventId)` into `processedEvents` with `ON CONFLICT DO NOTHING`; only when a row was inserted apply the aggregate updates and set `processedAt`.
 - Do not store secrets, signed URLs or unnecessary personal information in job payloads. The payload is the event ID only; the processor loads the row.
 
 #### Where each tool fits
 
 | PostgreSQL | BullMQ + Redis |
 |---|---|
-| Durable record of every accepted event (`playback_events`) | Fast dispatch of work items |
+| Durable record of every accepted event (`playbackEvents`) | Fast dispatch of work items |
 | Idempotency keys and processed-event markers | Retry, delay and backoff policy per job |
 | Source for the sweeper to find unprocessed work | Concurrency control and scheduling |
-| Aggregates (`daily_track_stats`, preference signals) | Repeating jobs such as the sweeper and maintenance |
+| Aggregates (`dailyTrackStats`, preference signals) | Repeating jobs such as the sweeper and maintenance |
 
 Do not put every API request into a queue. Do not make Redis the only place an accepted event exists.
 
@@ -492,47 +492,49 @@ erDiagram
   USERS ||--o{ PLAYBACK_EVENTS : generates
   USERS ||--|| USER_PREFERENCES : has
   PLAYLISTS ||--o{ PLAYLIST_TRACKS : contains
-  TRACKS ||--o{ PLAYLIST_TRACKS : appears_in
-  TRACKS ||--o{ USER_TRACK_LIKES : liked_by
-  TRACKS ||--o{ PLAYBACK_SESSIONS : played_in
+  TRACKS ||--o{ PLAYLIST_TRACKS : appearsIn
+  TRACKS ||--o{ USER_TRACK_LIKES : likedBy
+  TRACKS ||--o{ PLAYBACK_SESSIONS : playedIn
   PLAYBACK_SESSIONS ||--o{ PLAYBACK_EVENTS : records
   USERS ||--o{ RECOMMENDATION_ITEMS : receives
   TRACKS ||--o{ RECOMMENDATION_ITEMS : recommended
-  TRACKS ||--o| TRACK_EMBEDDINGS : represented_by
+  TRACKS ||--o| TRACK_EMBEDDINGS : representedBy
 ```
 
 ### 7.2 Tables
 
+**Naming (ADR-015):** tables and columns are camelCase, for example `userSessions` and `refreshTokenHash`. Prisma model names are PascalCase types mapped to these table names with `@@map`. Raw SQL must quote identifiers, for example `SELECT "userId" FROM "userSessions"`.
+
 | Table | Key fields | Purpose / constraints |
 |---|---|---|
-| `users` | `id`, `email_normalized`, `password_hash`, `display_name`, `status`, timestamps | Unique normalized email; Argon2id password hash |
-| `user_sessions` | `id`, `user_id`, `refresh_token_hash`, `device_id`, `expires_at`, `revoked_at` | Store hashed refresh token/session secret only; index by user and expiry |
-| `tracks` | `id`, `provider`, `provider_track_id`, `title`, `artist_name`, `album_name`, `artwork_url`, `duration_ms`, `genre`, `is_streamable`, `metadata_updated_at` | Unique `(provider, provider_track_id)`; no permanent temporary stream URL |
-| `playlists` | `id`, `owner_id`, `name`, `visibility`, timestamps | Index `(owner_id, updated_at DESC)` |
-| `playlist_tracks` | `playlist_id`, `track_id`, `position`, `added_by`, `created_at` | Unique `(playlist_id, track_id)` and `(playlist_id, position)`; reorder transactionally |
-| `user_track_likes` | `user_id`, `track_id`, `created_at` | Composite primary key `(user_id, track_id)` |
-| `playback_sessions` | `id`, `user_id`, `track_id`, `device_id`, `started_at`, `last_progress_at`, `ended_at`, `status` | Index `(user_id, started_at DESC)` |
-| `playback_events` | `id`, `user_id`, `session_id`, `track_id`, `event_type`, `occurred_at`, `received_at`, `idempotency_key`, `processed_at`, `payload` | Unique idempotency key scoped to user/session; `processed_at` is NULL until the event processor finishes; JSONB payload size-limited |
-| `processed_events` | `consumer_name`, `event_id`, `processed_at` | Composite primary key; `consumer_name` is the processor/job name (for example `daily-stats`, `preference-signals`); protects each processor from duplicate side effects |
-| `daily_track_stats` | `track_id`, `stat_date`, `play_count`, `completion_count` | Unique `(track_id, stat_date)`; atomic upsert aggregation |
-| `user_preferences` | `user_id`, `preferred_genres`, `preferred_artists`, `updated_at` | Initial preference signals; JSONB acceptable until query patterns justify normalization |
-| `recommendation_items` | `user_id`, `track_id`, `score`, `reason_code`, `source`, `generated_at`, `expires_at` | Index `(user_id, generated_at DESC)`; do not store only opaque AI prose |
-| `track_embeddings` | `track_id`, `embedding`, `model`, `generated_at` | Optional pgvector table; only metadata-derived embeddings unless rights permit more |
-| `ai_usage` | `id`, `user_id`, `task`, `model`, `created_at`, `status`, `token_count` | Rate/cost accounting and abuse monitoring; record only required metadata |
+| `users` | `id`, `emailNormalized`, `passwordHash`, `displayName`, `status`, timestamps | Unique normalized email, with a database CHECK that it is already trimmed and lowercase; Argon2id password hash |
+| `userSessions` | `id`, `userId`, `familyId`, `refreshTokenHash`, `userAgent`, `createdAt`, `expiresAt`, `rotatedAt`, `revokedAt` | One row per issued refresh token; store the SHA-256 hash only. Refresh rotates: using a token sets `rotatedAt` and inserts a new row in the same `familyId`; presenting an already-rotated token revokes the whole family (theft signal). Indexes on `userId`, `familyId`, `expiresAt` |
+| `tracks` | `id`, `provider`, `providerTrackId`, `title`, `artistName`, `albumName`, `artworkUrl`, `durationMs`, `genre`, `isStreamable`, `metadataUpdatedAt` | Unique `(provider, providerTrackId)`; no permanent temporary stream URL |
+| `playlists` | `id`, `ownerId`, `name`, `visibility`, timestamps | Index `(ownerId, updatedAt DESC)` |
+| `playlistTracks` | `playlistId`, `trackId`, `position`, `addedBy`, `createdAt` | Unique `(playlistId, trackId)` and `(playlistId, position)`; reorder transactionally |
+| `userTrackLikes` | `userId`, `trackId`, `createdAt` | Composite primary key `(userId, trackId)` |
+| `playbackSessions` | `id`, `userId`, `trackId`, `deviceId`, `startedAt`, `lastProgressAt`, `endedAt`, `status` | Index `(userId, startedAt DESC)` |
+| `playbackEvents` | `id`, `userId`, `sessionId`, `trackId`, `eventType`, `occurredAt`, `receivedAt`, `idempotencyKey`, `processedAt`, `payload` | Unique idempotency key scoped to user/session; `processedAt` is NULL until the event processor finishes; JSONB payload size-limited |
+| `processedEvents` | `consumerName`, `eventId`, `processedAt` | Composite primary key; `consumerName` is the processor/job name (for example `daily-stats`, `preference-signals`); protects each processor from duplicate side effects |
+| `dailyTrackStats` | `trackId`, `statDate`, `playCount`, `completionCount` | Unique `(trackId, statDate)`; atomic upsert aggregation |
+| `userPreferences` | `userId`, `preferredGenres`, `preferredArtists`, `updatedAt` | Initial preference signals; JSONB acceptable until query patterns justify normalization |
+| `recommendationItems` | `userId`, `trackId`, `score`, `reasonCode`, `source`, `generatedAt`, `expiresAt` | Index `(userId, generatedAt DESC)`; do not store only opaque AI prose |
+| `trackEmbeddings` | `trackId`, `embedding`, `model`, `generatedAt` | Optional pgvector table; only metadata-derived embeddings unless rights permit more |
+| `aiUsage` | `id`, `userId`, `task`, `model`, `createdAt`, `status`, `tokenCount` | Rate/cost accounting and abuse monitoring; record only required metadata |
 
 ### 7.3 Indexing baseline
 
-- Unique index on `users(email_normalized)`.
-- Unique `(provider, provider_track_id)` on `tracks`.
-- `playlists(owner_id, updated_at DESC)`.
-- `playlist_tracks(playlist_id, position)`.
-- `user_track_likes(user_id, created_at DESC)`.
-- `playback_sessions(user_id, started_at DESC)`.
-- `playback_events(user_id, occurred_at DESC)`.
-- Unique `(user_id, idempotency_key)` or `(session_id, idempotency_key)` depending on the endpoint's idempotency scope.
-- `playback_events(received_at)` partial index `WHERE processed_at IS NULL`, used by the sweeper.
-- `daily_track_stats(stat_date, play_count DESC)` if used by trending queries.
-- `recommendation_items(user_id, generated_at DESC)`.
+- Unique index on `users(emailNormalized)`.
+- Unique `(provider, providerTrackId)` on `tracks`.
+- `playlists(ownerId, updatedAt DESC)`.
+- `playlistTracks(playlistId, position)`.
+- `userTrackLikes(userId, createdAt DESC)`.
+- `playbackSessions(userId, startedAt DESC)`.
+- `playbackEvents(userId, occurredAt DESC)`.
+- Unique `(userId, idempotencyKey)` or `(sessionId, idempotencyKey)` depending on the endpoint's idempotency scope.
+- `playbackEvents(receivedAt)` partial index `WHERE processedAt IS NULL`, used by the sweeper.
+- `dailyTrackStats(statDate, playCount DESC)` if used by trending queries.
+- `recommendationItems(userId, generatedAt DESC)`.
 
 Indexes must be justified by real query predicates, joins or sorts. Every index has write and storage cost. Use `EXPLAIN (ANALYZE, BUFFERS)` on representative queries before/after adding indexes.
 
@@ -540,9 +542,9 @@ Indexes must be justified by real query predicates, joins or sorts. Every index 
 
 - Use a pooled Neon connection string for runtime traffic. Use a direct connection where migration tooling or session-level features require it.
 - Keep pool sizes bounded. Calculate total possible connections as `API processes × per-process pool + separate worker processes × per-process pool`. With the single-process deployment there is one pool.
-- Use transactions for playlist reorder, session refresh rotation, inserting a playback event, and each event-processor run (dedupe row + aggregate update + `processed_at`).
+- Use transactions for playlist reorder, session refresh rotation, inserting a playback event, and each event-processor run (dedupe row + aggregate update + `processedAt`).
 - Use parameterized queries; never concatenate untrusted user input into SQL.
-- Prefer keyset pagination for long listening history, using `(occurred_at, id)` cursor pairs.
+- Prefer keyset pagination for long listening history, using `(occurredAt, id)` cursor pairs.
 - Do not compute trending or recommendations by scanning raw listening events on every homepage request.
 - Use atomic `INSERT ... ON CONFLICT DO UPDATE` for aggregates.
 - Keep analytics/event payloads bounded. Do not store large provider blobs unnecessarily.
@@ -716,17 +718,17 @@ This section replaces the earlier event-streaming design. Event flow, guarantees
 
 ### 10.1 Processing steps
 
-1. The API inserts a `playback_events` row (with its idempotency key) and commits.
+1. The API inserts a `playbackEvents` row (with its idempotency key) and commits.
 2. The API enqueues `process-playback-event` with job ID = event ID. A failed enqueue is logged and counted, not surfaced as an API error.
-3. The processor runs one transaction: insert into `processed_events` (`ON CONFLICT DO NOTHING`); if a row was inserted, update `daily_track_stats` and preference signals atomically and set `playback_events.processed_at`.
+3. The processor runs one transaction: insert into `processedEvents` (`ON CONFLICT DO NOTHING`); if a row was inserted, update `dailyTrackStats` and preference signals atomically and set `playbackEvents.processedAt`.
 4. If preference thresholds are crossed, the processor enqueues `refresh-user-recommendations`.
-5. The `sweep-unprocessed-events` repeating job re-enqueues events with `processed_at IS NULL` older than a threshold.
+5. The `sweep-unprocessed-events` repeating job re-enqueues events with `processedAt IS NULL` older than a threshold.
 
 ### 10.2 Guarantees
 
-- **At-least-once processing, exactly-once effects.** Jobs may run more than once; the `processed_events` marker and atomic upserts ensure aggregates change once per event.
+- **At-least-once processing, exactly-once effects.** Jobs may run more than once; the `processedEvents` marker and atomic upserts ensure aggregates change once per event.
 - **Order is not guaranteed.** Aggregates must be commutative (counters), or processors must tolerate out-of-order events.
-- **Poison events.** After bounded retries a job fails visibly (failed-job set and alert). The `playback_events` row stays unprocessed, so the failure is also visible in the unprocessed-event backlog metric. The sweeper must cap total attempts per event or back off, to avoid an endless loop on a permanently bad event. Record the failure reason without storing secrets.
+- **Poison events.** After bounded retries a job fails visibly (failed-job set and alert). The `playbackEvents` row stays unprocessed, so the failure is also visible in the unprocessed-event backlog metric. The sweeper must cap total attempts per event or back off, to avoid an endless loop on a permanently bad event. Record the failure reason without storing secrets.
 - **Event schema versioning.** Event types carry a version (for example `playback.completed.v1`). Processors handle supported versions or reject with an observable error.
 
 ### 10.3 Rollout
@@ -751,7 +753,7 @@ Gemini augments discovery; it does not determine whether a track exists or is pl
 
 Example conceptual score:
 
-`score = genre_affinity + artist_affinity + recency_bonus + popularity_signal - skip_penalty`
+`score = genreAffinity + artistAffinity + recencyBonus + popularitySignal - skipPenalty`
 
 Weights must be calibrated from actual app behavior; the formula is a starting model, not an asserted optimal algorithm.
 
@@ -785,7 +787,7 @@ Do not generate embeddings from copyrighted audio unless the application has exp
 - Authentication is **email + password**. Hash passwords with Argon2id.
 - Use a **short-lived access token** and a **rotating refresh session**, both delivered in **HttpOnly, Secure, SameSite cookies**. Store only refresh-token hashes server-side. Never expose tokens to JavaScript or put them in `localStorage`.
 - Because cookie authentication is used, protect all state-changing requests against CSRF (for example a double-submit token or a custom required header plus strict `Origin` checking), in addition to `SameSite`.
-- Enforce resource ownership in SQL predicates: `WHERE owner_id = authenticated_user_id`.
+- Enforce resource ownership in SQL predicates: `WHERE ownerId = authenticatedUserId`.
 - Validate all request bodies, query parameters, cursor values and third-party response payloads.
 - Rate-limit authentication, search/provider calls, listening event ingestion and AI endpoints.
 - Configure exact CORS origins (with credentials allowed only for the web origin). CORS is not an authentication mechanism.
@@ -806,8 +808,8 @@ Do not generate embeddings from copyrighted audio unless the application has exp
 | Gemini unavailable or rate-limited | Use deterministic recommendation/search fallback |
 | Redis cache unavailable | Bounded PostgreSQL/provider fallback; avoid retry storm |
 | Redis/BullMQ unavailable when an event arrives | Event is committed in PostgreSQL and the API returns success; the sweeper enqueues it when Redis returns |
-| Worker crashes (or the shared process restarts) | Unfinished jobs are retried by BullMQ; anything missed is found by the sweeper via `processed_at IS NULL` |
-| Duplicate job delivery | Processor deduplicates by `consumer_name + event_id` in the same transaction as the side effects |
+| Worker crashes (or the shared process restarts) | Unfinished jobs are retried by BullMQ; anything missed is found by the sweeper via `processedAt IS NULL` |
+| Duplicate job delivery | Processor deduplicates by `consumerName + eventId` in the same transaction as the side effects |
 | Permanently failing event | Bounded retries, visible failed job and backlog metric; no endless loop |
 | PostgreSQL unavailable | Return controlled 503 for data-dependent actions; never pretend a write succeeded |
 | Slow third-party provider | Timeout, bounded retry, circuit breaker and cached fallback |
@@ -884,6 +886,8 @@ Cookie authentication works smoothly only when the browser treats the website an
 2. **Same site by domain:** serve web and API from subdomains of one domain you own (for example `app.example.com` and `api.example.com`) so `SameSite=Lax` cookies work.
 
 Option 1 needs no custom domain for the first demo; option 2 needs a domain (a small yearly cost).
+
+**Decision (2026-12-18): option 1** (ADR-014). The web app rewrites `/api/*` to the API host. In local development the rewrite targets `http://127.0.0.1:4000`. The traffic between the web host and the API host must still use TLS in production.
 
 ### 14.7 Environment separation
 
@@ -969,7 +973,7 @@ Instrument:
 **API:** request count, route, status, p50/p95/p99 latency, error rate, rate-limit count, event-loop delay.  
 **PostgreSQL:** pool active/idle/waiting, query duration, slow query count, transaction failures, storage.  
 **Redis/BullMQ:** memory, command count and latency, queue depth, oldest job age, completed/failed/retried jobs.  
-**Event pipeline:** count and age of `playback_events` with `processed_at IS NULL`, sweeper re-enqueue count, failed event jobs.  
+**Event pipeline:** count and age of `playbackEvents` with `processedAt IS NULL`, sweeper re-enqueue count, failed event jobs.  
 **Workers:** job duration, throughput, failure reason.  
 **Host:** VM memory use and swap, CPU, process restarts.  
 **Providers:** Audius request latency, 429/5xx/timeouts, stream resolution failure ratio, Gemini request latency/429/5xx.  
@@ -1030,7 +1034,7 @@ Claude Code must implement this project in small approved phases and must inspec
 ### Phase 4 — Playback events and BullMQ
 
 - Implement playback sessions and event ingestion with idempotency keys.
-- Add `playback_events.processed_at`, `processed_events` and the partial index.
+- Add `playbackEvents.processedAt`, `processedEvents` and the partial index.
 - Add BullMQ for event processing (job ID = event ID), the unprocessed-event sweeper, and discrete jobs (recommendation refresh, provider metadata refresh, AI tasks, maintenance).
 - Add retry/backoff, job retention and failed-job inspection.
 - Implement `RUN_WORKER` so processors can run inside the API process or in `apps/worker`.
@@ -1095,10 +1099,10 @@ MANDATORY ARCHITECTURE RULES:
    They may run in one process (RUN_WORKER=true) or two.
 4. PostgreSQL is the source of truth.
 5. Redis is cache and BullMQ coordination, not the only durable copy of business events.
-6. Accepted playback events are written to PostgreSQL first (playback_events with an
+6. Accepted playback events are written to PostgreSQL first (playbackEvents with an
    idempotency key). BullMQ jobs process them; a sweeper re-enqueues events whose
-   processed_at is NULL. Do not introduce a streaming broker without a new ADR.
-7. Event processors must be idempotent in the database (processed_events) and tolerate
+   processedAt is NULL. Do not introduce a streaming broker without a new ADR.
+7. Event processors must be idempotent in the database (processedEvents) and tolerate
    duplicate delivery.
 8. Do not proxy audio bytes through NestJS. The browser streams from the provider/CDN directly.
 9. Audius-specific code stays behind a provider adapter and is normalized before reaching clients.
@@ -1143,13 +1147,14 @@ Create one short ADR per decision, recording context, options, decision, trade-o
 | ADR-005 | Prisma is the ORM; CLI and client pinned to the same stable 7.x | Accepted |
 | ADR-006 | Audius integration behind a provider adapter; audio direct to client | Accepted |
 | ADR-007 | Redis/BullMQ for jobs and cache; no durable business data stored only in Redis | Accepted |
-| ADR-008 | Durable `playback_events` in PostgreSQL + BullMQ processing + periodic sweeper. History: v2.0 used a transactional outbox and Kafka; both dropped on 2026-12-18 as unnecessary cost and complexity at this scale | Accepted |
+| ADR-008 | Durable `playbackEvents` in PostgreSQL + BullMQ processing + periodic sweeper. History: v2.0 used a transactional outbox and Kafka; both dropped on 2026-12-18 as unnecessary cost and complexity at this scale | Accepted |
 | ADR-009 | Gemini is an optional discovery assistant, not the source of track truth | Accepted |
 | ADR-010 | pgvector added only after baseline recommendations and data corpus exist | Accepted |
 | ADR-011 | Scale based on measured load tests, not user-count assumptions | Accepted |
 | ADR-012 | Hosting: web on Vercel Hobby; API + worker as one process on a Google Cloud e2-micro VM; Render free web service as fallback; any paid hosting needs explicit approval | Accepted |
 | ADR-013 | Auth: email + password (Argon2id), short-lived access token + rotating refresh session in HttpOnly cookies, CSRF protection | Accepted |
-| ADR-014 | Cookie/origin strategy (proxy through the web origin vs. same-site subdomains) | To be decided in Phase 2 |
+| ADR-014 | Cookie/origin strategy: the Next.js web app proxies `/api/*` to the API host (rewrite), so the browser only talks to the web origin. No custom domain needed; no CORS in production. Decided 2026-12-18. | Accepted |
+| ADR-015 | Database naming: tables and columns are camelCase (`userSessions.refreshTokenHash`), not snake_case; quote names in raw SQL. Decided 2026-12-18. | Accepted |
 
 ---
 
@@ -1177,9 +1182,9 @@ Create one short ADR per decision, recording context, options, decision, trade-o
 - [ ] Music catalog and track-level rights/terms are reviewed before public launch.
 
 ### Events and background jobs
-- [ ] Event ingestion requires an idempotency key and inserts `playback_events` durably before enqueuing.
+- [ ] Event ingestion requires an idempotency key and inserts `playbackEvents` durably before enqueuing.
 - [ ] BullMQ is used for event processing, retryable/scheduled jobs and the sweeper.
-- [ ] Processors are idempotent (`processed_events`) and handle duplicate delivery.
+- [ ] Processors are idempotent (`processedEvents`) and handle duplicate delivery.
 - [ ] Events accepted while Redis is down are processed after Redis returns (sweeper).
 - [ ] Retry, poison-event handling, worker crash and graceful shutdown behaviors are tested.
 - [ ] `RUN_WORKER` works in both single-process and split modes.

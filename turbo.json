@@ -2,18 +2,26 @@
   "$schema": "https://turborepo.com/schema.json",
   "globalEnv": ["NODE_ENV"],
   "tasks": {
+    "db:generate": {
+      "inputs": ["prisma/schema.prisma", "prisma.config.ts"],
+      "outputs": ["src/generated/**"]
+    },
     "build": {
-      "dependsOn": ["^build"],
+      "dependsOn": ["^build", "db:generate"],
       "outputs": ["dist/**", ".next/**", "!.next/cache/**"]
     },
     "typecheck": {
-      "dependsOn": ["^build"]
+      "dependsOn": ["^build", "db:generate"]
     },
     "test": {
       "dependsOn": ["^build"]
     },
     "test:e2e": {
       "dependsOn": ["^build"]
+    },
+    "test:integration": {
+      "dependsOn": ["^build", "db:generate"],
+      "cache": false
     },
     "dev": {
       "dependsOn": ["^build"],

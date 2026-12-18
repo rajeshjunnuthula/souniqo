@@ -6,3 +6,5 @@ coverage
 pnpm-lock.yaml
 next-env.d.ts
 docs
+packages/database/src/generated
+packages/database/prisma/migrations

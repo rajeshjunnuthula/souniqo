@@ -43,6 +43,14 @@ Health checks: <http://localhost:4000/health/live> and <http://localhost:4000/he
 | `pnpm format` / `pnpm format:check`           | Prettier                              |
 | `pnpm infra:up` / `infra:down` / `infra:logs` | Local Postgres + Redis                |
 
+## Database
+
+Prisma 7 with PostgreSQL. The schema is `packages/database/prisma/schema.prisma`; migrations live in `packages/database/prisma/migrations` and are committed. The generated client (`src/generated`) is not committed: `pnpm db:generate` creates it.
+
+- Tables and columns are camelCase (`userSessions.refreshTokenHash`). In raw SQL, quote identifiers: `SELECT "userId" FROM "userSessions"`.
+- Change the schema by editing `schema.prisma`, then `pnpm db:migrate -- --name what_changed`. Never edit a migration that has been applied anywhere else.
+- Integration tests run against their own `souniqotest` database, created automatically, so they can never touch development data.
+
 ## Naming
 
 camelCase for file names, variables, constants and functions (`healthService.ts`, `probeTimeoutMs`, `getApiStatus`). `pnpm lint` enforces file names and declared names.

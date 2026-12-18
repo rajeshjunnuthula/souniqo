@@ -1,0 +1,83 @@
+// SOUNIQO database schema.
+// Naming (ADR-015): tables and columns are camelCase. Model and enum names are
+// PascalCase types in code and are mapped to camelCase table/type names.
+
+generator client {
+  provider            = "prisma-client"
+  output              = "../src/generated"
+  moduleFormat        = "esm"
+  importFileExtension = "js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum UserStatus {
+  active
+  disabled
+
+  @@map("userStatus")
+}
+
+enum MusicProvider {
+  audius
+
+  @@map("musicProvider")
+}
+
+model User {
+  id              String     @id @default(uuid(7)) @db.Uuid
+  emailNormalized String     @unique
+  passwordHash    String
+  displayName     String
+  status          UserStatus @default(active)
+  createdAt       DateTime   @default(now()) @db.Timestamptz(6)
+  updatedAt       DateTime   @updatedAt @db.Timestamptz(6)
+
+  sessions UserSession[]
+
+  @@map("users")
+}
+
+// One row per issued refresh token. Tokens rotate: using one marks it rotated
+// and creates a new row in the same family. Presenting an already-rotated token
+// again signals theft, and the whole family is revoked.
+model UserSession {
+  id               String    @id @default(uuid(7)) @db.Uuid
+  userId           String    @db.Uuid
+  familyId         String    @db.Uuid
+  // SHA-256 of the random refresh token. The token itself is never stored.
+  refreshTokenHash String    @unique
+  userAgent        String?
+  createdAt        DateTime  @default(now()) @db.Timestamptz(6)
+  expiresAt        DateTime  @db.Timestamptz(6)
+  rotatedAt        DateTime? @db.Timestamptz(6)
+  revokedAt        DateTime? @db.Timestamptz(6)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([familyId])
+  @@index([expiresAt])
+  @@map("userSessions")
+}
+
+// Normalized track metadata. No stream URL is stored: provider stream links expire.
+model Track {
+  id                String        @id @default(uuid(7)) @db.Uuid
+  provider          MusicProvider
+  providerTrackId   String
+  title             String
+  artistName        String
+  albumName         String?
+  artworkUrl        String?
+  durationMs        Int
+  genre             String?
+  isStreamable      Boolean
+  metadataUpdatedAt DateTime      @db.Timestamptz(6)
+  createdAt         DateTime      @default(now()) @db.Timestamptz(6)
+
+  @@unique([provider, providerTrackId])
+  @@map("tracks")
+}
