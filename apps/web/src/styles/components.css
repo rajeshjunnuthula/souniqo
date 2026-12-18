@@ -1,0 +1,55 @@
+/*
+ * Page and component styles. Plain CSS using only var(--token) values.
+ * Naming: block__element--modifier (e.g. status-pill__dot, status-pill--success),
+ * so names stay unique even though everything shares this one file.
+ */
+
+/* Home page */
+
+.home {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-6);
+  padding: 0 var(--space-6);
+  text-align: center;
+}
+
+.home__lead {
+  max-width: var(--measure-body);
+  font-size: var(--font-size-lg);
+  color: var(--color-text-muted);
+}
+
+/* StatusPill */
+
+.status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-4);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-pill);
+  font-size: var(--font-size-sm);
+}
+
+.status-pill__dot {
+  width: 0.625rem;
+  height: 0.625rem;
+  border-radius: 50%;
+  background: var(--dot-color);
+}
+
+.status-pill--success {
+  --dot-color: var(--color-success);
+}
+
+.status-pill--warning {
+  --dot-color: var(--color-warning);
+}
+
+.status-pill--danger {
+  --dot-color: var(--color-danger);
+}

@@ -1,0 +1,30 @@
+{
+  "name": "souniqo",
+  "version": "0.0.0",
+  "private": true,
+  "description": "SOUNIQO: web music discovery and streaming app (monorepo)",
+  "packageManager": "pnpm@12.29.0",
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "scripts": {
+    "dev": "turbo run dev",
+    "build": "turbo run build",
+    "typecheck": "turbo run typecheck",
+    "test": "turbo run test",
+    "test:e2e": "turbo run test:e2e",
+    "lint": "oxlint --type-aware apps packages",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "infra:up": "docker compose -f infra/compose.yaml up -d --wait",
+    "infra:down": "docker compose -f infra/compose.yaml down",
+    "infra:logs": "docker compose -f infra/compose.yaml logs -f"
+  },
+  "devDependencies": {
+    "oxlint": "^1.58.0",
+    "oxlint-tsgolint": "^7.0.2001",
+    "prettier": "^3.4.2",
+    "turbo": "^2.11.17",
+    "typescript": "catalog:"
+  }
+}

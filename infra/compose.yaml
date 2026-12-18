@@ -1,0 +1,40 @@
+# Local development infrastructure only: `pnpm infra:up` / `pnpm infra:down`.
+# Credentials below are throwaway local values, not secrets.
+name: souniqo
+
+services:
+  postgres:
+    # pgvector image so the extension is available later (Phase 5).
+    image: pgvector/pgvector:pg17
+    container_name: souniqo-postgres
+    environment:
+      POSTGRES_USER: souniqo
+      POSTGRES_PASSWORD: souniqo_dev
+      POSTGRES_DB: souniqo
+    ports:
+      - '127.0.0.1:5432:5432'
+    volumes:
+      - souniqo-pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U souniqo -d souniqo']
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    container_name: souniqo-redis
+    command: ['redis-server', '--appendonly', 'yes']
+    ports:
+      - '127.0.0.1:6379:6379'
+    volumes:
+      - souniqo-redisdata:/data
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  souniqo-pgdata:
+  souniqo-redisdata:

@@ -1,0 +1,6 @@
+{
+  "name": "@souniqo/config",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Shared TypeScript configuration for SOUNIQO workspaces"
+}
