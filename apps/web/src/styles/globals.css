@@ -6,12 +6,46 @@
  * means editing the :root block below.
  */
 
+/*
+ * Order matters: Tailwind first, then only the HeroUI styles we use ("selective imports").
+ * Importing all of '@heroui/styles' would ship every component's CSS (~480 KB) on every page.
+ * When a new HeroUI component is first used, add its stylesheet here.
+ */
+@import 'tailwindcss';
+@import '@heroui/styles/base' layer(base);
+@import '@heroui/styles/themes/default' layer(theme);
+@import '@heroui/styles/utilities';
+@import '@heroui/styles/variants';
+@import '@heroui/styles/components/alert.css' layer(components);
+@import '@heroui/styles/components/button.css' layer(components);
+@import '@heroui/styles/components/description.css' layer(components);
+@import '@heroui/styles/components/field-error.css' layer(components);
+@import '@heroui/styles/components/input.css' layer(components);
+@import '@heroui/styles/components/input-group.css' layer(components);
+@import '@heroui/styles/components/label.css' layer(components);
+@import '@heroui/styles/components/link.css' layer(components);
+@import '@heroui/styles/components/spinner.css' layer(components);
+@import '@heroui/styles/components/textfield.css' layer(components);
+
 :root {
   /* Color: surfaces and text */
   --color-bg: #ffffff;
   --color-text: #171717;
   --color-text-muted: #5c5c5c;
   --color-border: rgb(0 0 0 / 0.18);
+  --color-separator: rgb(0 0 0 / 0.1);
+
+  /* Color: raised surfaces, neutrals and form fields */
+  --color-surface: #ffffff;
+  --color-surface-2: #f6f6f7;
+  --color-surface-3: #eeeef0;
+  --color-neutral: #ececee;
+  --color-neutral-text: #171717;
+  --color-field-bg: #ffffff;
+
+  /* Color: brand */
+  --color-accent: #6d28d9;
+  --color-accent-contrast: #ffffff;
 
   /* Color: status */
   --color-success: #10b981;
@@ -28,6 +62,7 @@
   --font-size-sm: 0.875rem;
   --font-size-md: 1rem;
   --font-size-lg: 1.125rem;
+  --font-size-xl: 1.5rem;
   --font-size-display: 3rem;
 
   --font-weight-regular: 400;
@@ -58,7 +93,57 @@
     --color-text: #ededed;
     --color-text-muted: #a1a1a1;
     --color-border: rgb(255 255 255 / 0.22);
+    --color-separator: rgb(255 255 255 / 0.12);
+    --color-surface: #161618;
+    --color-surface-2: #1d1d20;
+    --color-surface-3: #26262a;
+    --color-neutral: #2a2a2e;
+    --color-neutral-text: #ededed;
+    --color-field-bg: #161618;
+    --color-accent: #a78bfa;
+    --color-accent-contrast: #14091f;
   }
+}
+
+/*
+ * HeroUI bridge: HeroUI reads its own variables (--accent, --surface, ...).
+ * We point each one at one of our tokens, so our tokens stay the single source
+ * of truth and the light/dark switch above drives HeroUI too. HeroUI's own dark
+ * theme only switches on a .dark class, which we deliberately do not use.
+ */
+:root {
+  color-scheme: light dark;
+
+  --background: var(--color-bg);
+  --foreground: var(--color-text);
+  --muted: var(--color-text-muted);
+  --border: var(--color-border);
+  --separator: var(--color-separator);
+  --focus: var(--color-accent);
+  --link: var(--color-text);
+
+  --surface: var(--color-surface);
+  --surface-foreground: var(--color-text);
+  --surface-secondary: var(--color-surface-2);
+  --surface-tertiary: var(--color-surface-3);
+  --overlay: var(--color-surface);
+  --overlay-foreground: var(--color-text);
+
+  --default: var(--color-neutral);
+  --default-foreground: var(--color-neutral-text);
+
+  --field-background: var(--color-field-bg);
+  --field-foreground: var(--color-text);
+  --field-placeholder: var(--color-text-muted);
+  /* HeroUI fields are borderless by default; a visible edge is needed for contrast. */
+  --field-border: var(--color-border);
+  --field-border-width: 1px;
+
+  --accent: var(--color-accent);
+  --accent-foreground: var(--color-accent-contrast);
+  --success: var(--color-success);
+  --warning: var(--color-warning);
+  --danger: var(--color-danger);
 }
 
 /* Reset and base elements */

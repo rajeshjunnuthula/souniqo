@@ -57,16 +57,24 @@ camelCase for file names, variables, constants and functions (`healthService.ts`
 
 Exceptions, because a tool or the language requires them: React components, classes and types stay PascalCase (`StatusPill`, `HealthService`, `type Env`); environment variable names stay `UPPER_SNAKE_CASE` (`DATABASE_URL`); CSS class names and custom properties stay kebab-case (`status-pill__dot`, `--color-success`); tool-mandated file names (`next.config.ts`, `tsconfig.json`, `README.md`, `.env.example`) are kept.
 
-## Styling (apps/web)
+## UI components and styling (apps/web)
 
-No long utility class strings in components. Styling lives in two plain CSS files:
+UI components come from **HeroUI v3** (built on React Aria, so keyboard and screen-reader support is included). HeroUI needs Tailwind CSS v4, which runs as a build tool only: **we never write Tailwind utility classes in components.** The decision is recorded as ADR-016.
 
-| File                        | Holds                                                                                                                             |
-| --------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
-| `src/styles/globals.css`    | Design tokens (colors, spacing, font sizes, radii, dark-mode values as CSS variables), then a small reset and base element styles |
-| `src/styles/components.css` | Page and component styles, using only `var(--token)` values and `block__element--modifier` class names                            |
+Styling lives in two plain CSS files:
 
-Reusable components live in `src/components/ui/` and use short class names such as `status-pill status-pill--success`. Use a token instead of a raw color or size; to change the look of the whole app, edit the tokens at the top of `globals.css`.
+| File                        | Holds                                                                                                          |
+| --------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| `src/styles/globals.css`    | Design tokens, the HeroUI bridge, HeroUI's stylesheet imports, then a small reset and base element styles      |
+| `src/styles/components.css` | Our own page and component styles, using only `var(--token)` values and `block__element--modifier` class names |
+
+Rules that keep this working:
+
+- **Use HeroUI components through their props** (`fullWidth`, `isPending`, `variant`), plus our short class names. HeroUI's docs examples use Tailwind classes such as `w-full max-w-64`; do not copy those.
+- **Tokens are the source of truth.** The "HeroUI bridge" block in `globals.css` points HeroUI's variables (`--accent`, `--surface`, ...) at our tokens, so light and dark follow our `prefers-color-scheme` rule. Do not use HeroUI's `.dark` class. To change the look, edit our tokens.
+- **Import only the HeroUI stylesheets we use.** Importing everything would ship ~480 KB of CSS on every page; the selective imports ship ~85 KB. When you use a new HeroUI component, add its `@import '@heroui/styles/components/<name>.css' layer(components);` line to `globals.css`. A test (`herouiStyles.spec.ts`) fails and names the missing line if you forget. File names are not always the kebab-case of the component (it is `textfield.css`).
+- **HeroUI's `Alert` has no ARIA role.** Always pass `role="alert"` so screen readers announce it.
+- Pending buttons: HeroUI switches the button to `type="button"` while `isPending`, which also blocks double submits.
 
 ## Secrets
 

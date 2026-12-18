@@ -10,6 +10,12 @@ const nextConfig: NextConfig = {
   turbopack: {
     // Lets Next find workspace packages hoisted at the repository root.
     root: repoRoot,
+    // Tailwind v4 is required by HeroUI; this is Next's documented Turbopack integration.
+    rules: {
+      '*.css': {
+        loaders: ['@tailwindcss/turbopack'],
+      },
+    },
   },
 };
 

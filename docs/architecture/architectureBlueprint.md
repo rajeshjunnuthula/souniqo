@@ -28,6 +28,7 @@ This document supersedes version 2.0 (written under the earlier working name Son
 |---|---|---|
 | Web | **Next.js + TypeScript** | Responsive web experience (desktop and phone-sized screens), server rendering where useful |
 | Routing | **Next.js App Router** | Web navigation and routing |
+| UI components | **HeroUI v3** (React Aria Components; Tailwind CSS v4 as a build tool only) | Accessible, themed components. Apache-2.0. Styled through our design tokens; no utility classes in our code |
 | Monorepo | **pnpm Workspaces + Turborepo** | One repository, task orchestration, caching, shared packages |
 | Backend | **NestJS + TypeScript** | Versioned REST API and business rules |
 | ORM | **Prisma** (approved) | Schema, migrations and typed DB access; CLI and client pinned to the same stable 7.x |
@@ -1155,6 +1156,7 @@ Create one short ADR per decision, recording context, options, decision, trade-o
 | ADR-013 | Auth: email + password (Argon2id), short-lived access token + rotating refresh session in HttpOnly cookies, CSRF protection | Accepted |
 | ADR-014 | Cookie/origin strategy: the Next.js web app proxies `/api/*` to the API host (rewrite), so the browser only talks to the web origin. No custom domain needed; no CORS in production. Decided 2026-12-18. | Accepted |
 | ADR-015 | Database naming: tables and columns are camelCase (`userSessions.refreshTokenHash`), not snake_case; quote names in raw SQL. Decided 2026-12-18. | Accepted |
+| ADR-016 | Web UI library: HeroUI v3, adopted after a time-boxed trial on 2026-12-18 (builds on Next 16, tokens bridged, ~100-line login form with no utility classes). Costs accepted: Tailwind v4 as a build dependency, a ~30-line token bridge, selective CSS imports (85 KB instead of 477 KB), `role="alert"` added by hand. Fallback if it hurts: React Aria Components with our own CSS. | Accepted |
 
 ---
 
