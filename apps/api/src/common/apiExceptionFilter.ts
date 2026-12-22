@@ -30,8 +30,16 @@ const byStatus: Record<number, { code: ApiErrorCode; message: string }> = {
   401: { code: 'UNAUTHENTICATED', message: notLoggedInMessage },
   403: { code: 'FORBIDDEN', message: 'You are not allowed to do that.' },
   404: { code: 'NOT_FOUND', message: 'Not found.' },
+  410: {
+    code: 'TRACK_UNAVAILABLE',
+    message: 'This track is not available.',
+  },
   413: { code: 'PAYLOAD_TOO_LARGE', message: 'The request is too large.' },
   429: { code: 'RATE_LIMITED', message: 'Too many requests. Try again later.' },
+  502: {
+    code: 'UPSTREAM_UNAVAILABLE',
+    message: 'The music service is not responding. Try again soon.',
+  },
   503: {
     code: 'SERVICE_UNAVAILABLE',
     message: 'The service is temporarily unavailable.',

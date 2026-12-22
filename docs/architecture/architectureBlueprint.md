@@ -588,13 +588,34 @@ All public backend endpoints use `/v1`. Use OpenAPI generation from NestJS or sh
 
 | Method | Endpoint | Purpose |
 |---|---|---|
-| `GET` | `/v1/tracks/search?q=&limit=&cursor=` | Search catalog/provider |
-| `GET` | `/v1/tracks/trending?limit=&cursor=` | Cached trending tracks |
-| `GET` | `/v1/tracks/:trackId` | Track details |
+| `GET` | `/v1/tracks/search?q=&limit=&cursor=` | Search the provider (built, slice 2c) |
+| `GET` | `/v1/tracks/trending?genre=&limit=&cursor=` | Trending tracks, optional genre (built, 2c) |
+| `GET` | `/v1/tracks/:trackId` | Track details (built, 2c) |
+| `GET` | `/v1/tracks/:trackId/stream` | A fresh play link `{ url, expiresAt }` as JSON, never stored (built, 2c; replaces the "resolve a URL" step until playback sessions arrive in Phase 4) |
 | `POST` | `/v1/playback/sessions` | Create playback session and resolve playable URL |
 | `POST` | `/v1/playback/sessions/:sessionId/events` | Submit started/progress/completed/skipped event |
 | `POST` | `/v1/playback/sessions/:sessionId/stop` | Mark session stopped |
 | `GET` | `/v1/me/history?limit=&cursor=` | Paginated history |
+
+### 8.1 Catalog as built (slice 2c)
+
+What the code does today, verified against the real Audius and in real Chrome (ADR-019).
+
+| Piece | Behaviour |
+|---|---|
+| Where it lives | `apps/api/src/musicProviders/` (the Audius adapter and its safety layers) and `apps/api/src/catalog/` (service, track store, cache, controller). The service depends on the small `MusicProvider` interface, never on Audius, so tests use a fake and a second source stays possible. |
+| Audius client | 4 s per attempt, 6 s in total, one retry (honouring `Retry-After` up to 2 s), 4 MB body cap, redirects not followed automatically, a circuit breaker (5 failures open it for 30 s, then one test call), and a pacer at 8 requests a second (Audius allows 10). |
+| What we keep | An allow-list Zod schema reads about 12 of Audius's roughly 100 track fields. `duration` is seconds and becomes milliseconds. A track is playable only if all five Audius flags agree. A bad `artwork` shape means "no artwork", never a dropped track (the live test found that `artwork.mirrors` is a list, which once rejected every real track). |
+| Track ids | Our own UUIDs. The Audius id never leaves the API. `/v1/tracks/:id` accepts only a UUID. |
+| Saving | Each page is saved with about 3 queries (read, insert new playable tracks, one transaction of updates for rows that are stale or changed). A race between two requests saving the same tracks is handled. A track we have never stored and cannot play is not saved. |
+| Cache | Result pages in Redis: search is fresh for 60 s and trending for 120 s; an older copy is kept 6 hours and served if Audius fails. Every Redis problem counts as "nothing cached" and each call gives up after 250 ms. Search text is normalised (Unicode form, spacing, case) before hashing, so the same search shares one entry. Keys: `catalog:search:v1:{hash(text, limit, offset)}` and `catalog:trending:v1:{genre or all}:{offset}:{limit}`. |
+| Track details | Read from Postgres by primary key (no separate Redis entry). A row older than 12 hours is refreshed from Audius; if that fails the stored copy is served. |
+| Play link | `resolveStream` asks Audius for the redirect, checks the address (https, no credentials, no IP address or internal name), and returns `{ url, expiresAt }`. It is never written to Postgres or Redis, and the response is `no-store`. A removed track answers 410 and is remembered as unplayable. |
+| Monthly budget | A Redis counter per month. Warnings at 80% and 95%; from 95% trending and track refreshes are refused; search stops only past 100%; play links are never refused. If the counter breaks, calls go through. |
+| Limits | Per IP: search and trending 30/min, track and play link 60/min. Per user: 120 searches an hour (the IP limiter runs before login is checked, so it cannot see the user). All in memory, like the auth limits. |
+| Errors | 400 `VALIDATION_ERROR` (with the field), 401, 404 `NOT_FOUND`, 410 `TRACK_UNAVAILABLE`, 429 `RATE_LIMITED`, 502 `UPSTREAM_UNAVAILABLE`, 503 `SERVICE_UNAVAILABLE`. |
+
+Redis memory is the one risk to watch: every distinct search is an entry kept for 6 hours. The per-user limit bounds one account; on Upstash also set the eviction policy to `allkeys-lru`.
 
 ### Library and playlists
 
@@ -686,7 +707,7 @@ On the Upstash free tier, watch the command quota. BullMQ polls Redis frequently
 |---|---|---:|---|
 | Trending page | `catalog:trending:v1:{region}:{cursor}` | 1–3 min | Refresh asynchronously |
 | Search result | `catalog:search:v1:{queryHash}` | 30–90 sec | Normalize case/filters before hashing |
-| Track metadata | `track:v1:{provider}:{providerTrackId}` | 6–24 hr | Do not include temporary stream URL |
+| Track metadata | `track:v1:{provider}:{providerTrackId}` | 6–24 hr | Do not include temporary stream URL. As built (2c): no Redis entry; track details are a Postgres primary-key lookup, see 8.1 |
 | User recommendations | `recommendations:v1:{userId}` | 5–30 min | Invalidate/refresh after preference updates |
 | AI intent output | `ai:intent:v1:{userScopedHash}` | 1–24 hr | User-scoped if prompt includes personal preferences |
 
@@ -1182,7 +1203,8 @@ Create one short ADR per decision, recording context, options, decision, trade-o
 | ADR-015 | Database naming: tables and columns are camelCase (`userSessions.refreshTokenHash`), not snake_case; quote names in raw SQL. Decided 2026-12-18. | Accepted |
 | ADR-016 | Web UI library: HeroUI v3, adopted after a time-boxed trial on 2026-12-18 (builds on Next 16, tokens bridged, ~100-line login form with no utility classes). Costs accepted: Tailwind v4 as a build dependency, a ~30-line token bridge, selective CSS imports (85 KB instead of 477 KB), `role="alert"` added by hand. Fallback if it hurts: React Aria Components with our own CSS. | Accepted |
 | ADR-017 | Strict TypeScript standard: maximal compiler flags plus type-aware lint rules (no `any`, `!`, `as` in source; braces; explicit boolean checks), enforced in CI with `--deny-warnings`. Decided 2026-12-22. | Accepted |
-| ADR-018 | Auth as built: Argon2id; 15-minute access JWT plus rotating opaque refresh token in HttpOnly cookies; both cookies live for the login lifetime so an expired access token is distinguishable from no login; Origin check instead of a CSRF token; in-memory rate limits (single API process). Details in 12.1. |
+| ADR-018 | Auth as built: Argon2id; 15-minute access JWT plus rotating opaque refresh token in HttpOnly cookies; both cookies live for the login lifetime so an expired access token is distinguishable from no login; Origin check instead of a CSRF token; in-memory rate limits (single API process). Details in 12.1. | Accepted |
+| ADR-019 | Catalog as built: provider code lives inside the API (`musicProviders/`), not a new package; the play link is JSON `{ url, expiresAt }`, not a 302 redirect, so the web app controls retries and never navigates to a signed address; every catalog route needs a login; unplayable tracks are hidden; search pages are cached 60 s and kept 6 h as a stale fallback (not 24 h, to bound Redis memory); play links are never stored. Details in 8.1. Decided 2026-12-22. | Accepted |
 
 ---
 

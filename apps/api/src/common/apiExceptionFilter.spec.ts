@@ -120,6 +120,18 @@ describe('ApiExceptionFilter', () => {
     ).toBe('unknown');
   });
 
+  it.each([
+    [502, 'UPSTREAM_UNAVAILABLE'],
+    [410, 'TRACK_UNAVAILABLE'],
+  ] as const)('maps a bare %i to the %s code', (status, code) => {
+    expect(
+      toApiError(new HttpException('internal detail', status)),
+    ).toMatchObject({
+      status,
+      code,
+    });
+  });
+
   it('keeps 5xx statuses of framework errors', () => {
     expect(toApiError(new HttpException('x', 503))).toMatchObject({
       status: 503,

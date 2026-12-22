@@ -22,6 +22,41 @@ describe('parseEnv', () => {
     expect(env.TRUST_PROXY_HOPS).toBe(0);
   });
 
+  describe('music service settings', () => {
+    it('defaults to the public Audius address and a 500,000 calls a month', () => {
+      const env = parseEnv(valid);
+      expect(env.AUDIUS_API_URL).toBe('https://api.audius.co');
+      expect(env.AUDIUS_MONTHLY_REQUEST_LIMIT).toBe(500_000);
+    });
+
+    it('keeps only the origin of the address', () => {
+      expect(
+        parseEnv({
+          ...valid,
+          AUDIUS_API_URL: 'https://discovery.example/some/path/?x=1',
+        }).AUDIUS_API_URL,
+      ).toBe('https://discovery.example');
+    });
+
+    it.each(['http://api.audius.co', 'ftp://api.audius.co', 'api.audius.co'])(
+      'refuses the address %s (it must be https)',
+      (address) => {
+        expect(() =>
+          parseEnv({ ...valid, AUDIUS_API_URL: address }),
+        ).toThrowError(/AUDIUS_API_URL/);
+      },
+    );
+
+    it.each(['999', '0', '-5', 'many', '100000001'])(
+      'refuses the monthly limit %s',
+      (limit) => {
+        expect(() =>
+          parseEnv({ ...valid, AUDIUS_MONTHLY_REQUEST_LIMIT: limit }),
+        ).toThrowError(/AUDIUS_MONTHLY_REQUEST_LIMIT/);
+      },
+    );
+  });
+
   it('coerces the port from a string', () => {
     expect(parseEnv({ ...valid, API_PORT: '4100' }).API_PORT).toBe(4100);
   });

@@ -53,6 +53,25 @@ Open <http://localhost:3000/register> to create an account, then log in at `/log
 - **Rate limits** apply to login, register and refresh (for example 10 logins a minute per IP). If you lock yourself out while testing, wait a minute.
 - **Tests:** `pnpm test:e2e` runs the auth flows against a real Postgres (`souniqotest`). The browser-level behaviour (cookies, silent renewal, redirects) was verified by hand in Chrome, not by an automated browser suite.
 
+## Music catalog (Audius)
+
+Four routes serve the music. All of them need a login; the audio itself is never proxied (the browser plays it straight from Audius).
+
+| Route                                           | Answers                                                          |
+| ----------------------------------------------- | ---------------------------------------------------------------- |
+| `GET /v1/tracks/search?q=&limit=&cursor=`       | A page of tracks plus `nextCursor`                               |
+| `GET /v1/tracks/trending?genre=&limit=&cursor=` | The same, for what is trending (`genre` from a fixed list of 49) |
+| `GET /v1/tracks/:id`                            | One track (`:id` is our own UUID, never an Audius id)            |
+| `GET /v1/tracks/:id/stream`                     | `{ url, expiresAt }`: a fresh play link, valid about 15 minutes  |
+
+- **What you get back:** only `id`, `title`, `artistName`, `albumName`, `artworkUrl`, `durationMs`, `genre`. Tracks that cannot be played are left out; a removed track answers 410 `TRACK_UNAVAILABLE`.
+- **Play links are never stored.** They are made on every request and sent with `Cache-Control: no-store`. If the player gets an audio error, ask for a new link.
+- **Limits:** 30 searches or trending calls a minute per IP, 60 track or play-link calls a minute per IP, and 120 searches an hour per user (every distinct search is kept in Redis for a few hours).
+- **If Audius is down:** an older cached page is served if there is one, otherwise 502 `UPSTREAM_UNAVAILABLE`. If Postgres is down: 503. If Redis is down, the catalog keeps working without its cache.
+- **Settings** (both optional, see `.env.example`): `AUDIUS_API_URL` (https, default `https://api.audius.co`) and `AUDIUS_MONTHLY_REQUEST_LIMIT` (default 500000, the free plan). Warnings are logged at 80% of the month.
+- **Redis memory:** search pages are kept for 6 hours. On a hosted Redis (Upstash) set the eviction policy to `allkeys-lru` so a full database drops old entries instead of refusing writes.
+- **Tests:** `pnpm test:e2e` uses a fake music service, so it never touches the internet. `pnpm --filter @souniqo/api test:live` talks to the real Audius (about 10 requests) and fetches the first kilobyte of a real track. Run it after changing anything in `musicProviders/`.
+
 ## Database
 
 Prisma 7 with PostgreSQL. The schema is `packages/database/prisma/schema.prisma`; migrations live in `packages/database/prisma/migrations` and are committed. The generated client (`src/generated`) is not committed: `pnpm db:generate` creates it.

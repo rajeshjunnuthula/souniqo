@@ -10,6 +10,16 @@ export const rateLimits = {
   login: { limit: 10, ttl: minuteMs },
   register: { limit: 5, ttl: 10 * minuteMs },
   refresh: { limit: 30, ttl: minuteMs },
+  /** Catalog calls (per IP). A search costs a call to the music service, so it is the tightest. */
+  catalogSearch: { limit: 30, ttl: minuteMs },
+  catalogTrending: { limit: 30, ttl: minuteMs },
+  catalogTrack: { limit: 60, ttl: minuteMs },
+  catalogStream: { limit: 60, ttl: minuteMs },
+  /**
+   * Per logged-in user, whatever the IP. Every distinct search is kept in Redis for a few hours,
+   * so a script making endless unique searches could fill it. Far above what a person does.
+   */
+  catalogSearchPerUser: { limit: 120, ttl: 60 * minuteMs },
   /**
    * Per account, whatever the IP: stops one account being guessed at from many addresses.
    * (Trade-off: someone else's repeated guesses can briefly lock you out of the login form.)
