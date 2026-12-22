@@ -47,6 +47,22 @@ export const envSchema = z
       .default('/api'),
     // How many reverse proxies in front of the API to trust for the client IP (0 = none).
     TRUST_PROXY_HOPS: z.coerce.number().int().min(0).max(5).default(0),
+    // The music service. Only the address (origin) is used; it must be https.
+    AUDIUS_API_URL: z
+      .url()
+      .refine(
+        (value) => value.startsWith('https://'),
+        'must start with https://',
+      )
+      .transform((value) => new URL(value).origin)
+      .default('https://api.audius.co'),
+    // Calls per month the music service's plan allows. Warnings start at 80% of it.
+    AUDIUS_MONTHLY_REQUEST_LIMIT: z.coerce
+      .number()
+      .int()
+      .min(1000)
+      .max(100_000_000)
+      .default(500_000),
     // Off only for automated tests. Production refuses to start with it off.
     RATE_LIMIT_ENABLED: z
       .enum(['true', 'false'])

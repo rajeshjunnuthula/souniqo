@@ -6,6 +6,7 @@ import {
 } from '@nestjs/core';
 import { AuthGuard } from './auth/authGuard.js';
 import { AuthModule } from './auth/authModule.js';
+import { CatalogModule } from './catalog/catalogModule.js';
 import { ApiExceptionFilter } from './common/apiExceptionFilter.js';
 import { OriginGuard } from './common/originGuard.js';
 import { ResponseEnvelopeInterceptor } from './common/responseEnvelopeInterceptor.js';
@@ -25,6 +26,7 @@ export class AppModule {
         rateLimitModule(env),
         HealthModule,
         AuthModule,
+        CatalogModule,
       ],
       providers: [
         { provide: appFilter, useClass: ApiExceptionFilter },

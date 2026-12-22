@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { metaSchema } from './envelope.js';
 
 export const passwordMinLength = 10;
 export const passwordMaxLength = 128;
@@ -45,8 +46,6 @@ export const publicUserSchema = z.object({
 });
 export type PublicUser = z.infer<typeof publicUserSchema>;
 
-const metaSchema = z.object({ requestId: z.string() });
-
 /** Body of register, login, refresh and GET /v1/me. */
 export const userResponseSchema = z.object({
   data: z.object({ user: publicUserSchema }),
@@ -69,6 +68,8 @@ export const apiErrorCodeSchema = z.enum([
   'RATE_LIMITED',
   'PAYLOAD_TOO_LARGE',
   'SERVICE_UNAVAILABLE',
+  'UPSTREAM_UNAVAILABLE',
+  'TRACK_UNAVAILABLE',
   'INTERNAL_ERROR',
 ]);
 export type ApiErrorCode = z.infer<typeof apiErrorCodeSchema>;

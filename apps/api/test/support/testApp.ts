@@ -11,7 +11,14 @@ import { vi } from 'vitest';
 import { AppModule } from '../../src/appModule.js';
 import { configureApp } from '../../src/configureApp.js';
 import type { Env } from '../../src/env.js';
-import { prismaToken, redisToken } from '../../src/infra/tokens.js';
+import type { KeyValueStore } from '../../src/catalog/keyValueStore.js';
+import {
+  keyValueStoreToken,
+  musicProviderToken,
+  prismaToken,
+  redisToken,
+} from '../../src/infra/tokens.js';
+import type { MusicProvider } from '../../src/musicProviders/musicProvider.js';
 import { makeTestEnv } from './testEnv.js';
 
 /** The HTTP server of a Nest app, typed (getHttpServer() itself returns `any`). */
@@ -27,12 +34,19 @@ export interface TestApp {
   close(): Promise<void>;
 }
 
+/** Stand-ins for the music service and the catalog's Redis, so no test calls the internet. */
+export interface CatalogFakes {
+  musicProvider?: MusicProvider;
+  keyValueStore?: KeyValueStore;
+}
+
 /**
  * The real application (real Postgres, real guards, real cookies) with only Redis faked.
  * `API_PUBLIC_PATH` is empty so cookie paths are /v1/auth, matching the paths the tests call.
  */
 export async function createTestApp(
   overrides: Record<string, string> = {},
+  catalogFakes: CatalogFakes = {},
 ): Promise<TestApp> {
   const env = makeTestEnv({
     DATABASE_URL: getTestDatabaseUrl(),
@@ -49,12 +63,22 @@ export async function createTestApp(
     ping: vi.fn().mockResolvedValue('PONG'),
     quit: vi.fn().mockResolvedValue('OK'),
   };
-  const moduleRef = await Test.createTestingModule({
+  let builder = Test.createTestingModule({
     imports: [AppModule.register(env)],
   })
     .overrideProvider(redisToken)
-    .useValue(redis)
-    .compile();
+    .useValue(redis);
+  if (catalogFakes.musicProvider !== undefined) {
+    builder = builder
+      .overrideProvider(musicProviderToken)
+      .useValue(catalogFakes.musicProvider);
+  }
+  if (catalogFakes.keyValueStore !== undefined) {
+    builder = builder
+      .overrideProvider(keyValueStoreToken)
+      .useValue(catalogFakes.keyValueStore);
+  }
+  const moduleRef = await builder.compile();
   const app = moduleRef.createNestApplication<NestExpressApplication>();
   configureApp(app, env);
   await app.init();
