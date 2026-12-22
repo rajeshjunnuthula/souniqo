@@ -1,5 +1,5 @@
 import 'reflect-metadata';
-import { type LogLevel } from '@nestjs/common';
+import { Logger, type LogLevel } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import { loadEnv, type Env } from './env.js';
 import { WorkerModule } from './workerModule.js';
@@ -22,6 +22,8 @@ async function bootstrap(): Promise<void> {
 }
 
 bootstrap().catch((error: unknown) => {
-  console.error(error instanceof Error ? error.message : error);
+  new Logger('Bootstrap').error(
+    error instanceof Error ? error.message : String(error),
+  );
   process.exit(1);
 });

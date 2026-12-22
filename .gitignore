@@ -25,3 +25,6 @@ apps/web/AGENTS.md
 
 # generated Prisma client (created by `pnpm db:generate`)
 packages/database/src/generated/
+
+# local Claude Code instructions (personal; not part of the shared code)
+/CLAUDE.md

@@ -1,81 +1,90 @@
 'use client';
 
+import { FieldError, Form, Input, Label, TextField } from '@heroui/react';
+import type { LoginRequest } from '@souniqo/contracts';
+import { useRouter } from 'next/navigation';
+import { useState, type ReactElement, type SyntheticEvent } from 'react';
+import { toFormFailure } from '@/lib/auth/authErrors';
+import { readText } from '@/lib/formData';
+import { routes } from '@/lib/routes';
+import { useAuth } from './authProvider';
+import { FormAlert } from './formAlert';
 import {
-  Alert,
-  Button,
-  FieldError,
-  Form,
-  Input,
-  InputGroup,
-  Label,
-  Spinner,
-  TextField,
-} from '@heroui/react';
-import { useState, type SyntheticEvent } from 'react';
+  alertOf,
+  fieldErrorsOf,
+  idleState,
+  pendingState,
+  type SubmitState,
+} from './formState';
+import { PasswordField } from './passwordField';
+import { SubmitButton } from './submitButton';
 
-type FormStatus = 'idle' | 'pending' | 'wrongCredentials';
+export interface LoginFormViewProps {
+  state: SubmitState;
+  onSubmit: (input: LoginRequest) => void;
+}
 
-// PLACEHOLDER: pretends to call the API (and always fails) so every state can be
-// seen. Slices 2b and 2d replace it with the real login request.
-const fakeRequestMs = 900;
-
-export function LoginForm() {
-  const [status, setStatus] = useState<FormStatus>('idle');
-  const [isPasswordVisible, setIsPasswordVisible] = useState(false);
-
-  function handleSubmit(event: SyntheticEvent<HTMLFormElement>) {
+/** The login form as pure presentation: everything it shows comes from `state`. */
+export function LoginFormView({
+  state,
+  onSubmit,
+}: LoginFormViewProps): ReactElement {
+  function handleSubmit(event: SyntheticEvent<HTMLFormElement>): void {
     event.preventDefault();
-    setStatus('pending');
-    setTimeout(() => setStatus('wrongCredentials'), fakeRequestMs);
+    if (state.status === 'pending') {
+      return; // Enter pressed again while the first attempt is still going
+    }
+    const data = new FormData(event.currentTarget);
+    onSubmit({
+      email: readText(data, 'email'),
+      password: readText(data, 'password'),
+    });
   }
 
-  // HeroUI's Alert has no ARIA role by default; role="alert" makes screen readers announce it.
   return (
-    <Form className="auth-form" onSubmit={handleSubmit}>
-      {status === 'wrongCredentials' && (
-        <Alert role="alert" status="danger">
-          <Alert.Indicator />
-          <Alert.Content>
-            <Alert.Title>Email or password is incorrect.</Alert.Title>
-          </Alert.Content>
-        </Alert>
-      )}
-
+    <Form
+      className="auth-form"
+      validationErrors={fieldErrorsOf(state)}
+      onSubmit={handleSubmit}
+    >
+      <FormAlert message={alertOf(state)} />
       <TextField fullWidth isRequired name="email" type="email">
         <Label>Email</Label>
         <Input autoComplete="email" placeholder="you@example.com" />
         <FieldError />
       </TextField>
-
-      <TextField fullWidth isRequired name="password">
-        <Label>Password</Label>
-        <InputGroup>
-          <InputGroup.Input
-            autoComplete="current-password"
-            type={isPasswordVisible ? 'text' : 'password'}
-          />
-          <InputGroup.Suffix>
-            <Button
-              aria-label={isPasswordVisible ? 'Hide password' : 'Show password'}
-              size="sm"
-              variant="ghost"
-              onPress={() => setIsPasswordVisible((visible) => !visible)}
-            >
-              {isPasswordVisible ? 'Hide' : 'Show'}
-            </Button>
-          </InputGroup.Suffix>
-        </InputGroup>
-        <FieldError />
-      </TextField>
-
-      <Button fullWidth isPending={status === 'pending'} type="submit">
-        {({ isPending }) => (
-          <>
-            {isPending ? <Spinner color="current" size="sm" /> : null}
-            {isPending ? 'Logging in…' : 'Log in'}
-          </>
-        )}
-      </Button>
+      <PasswordField autoComplete="current-password" label="Password" />
+      <SubmitButton
+        isPending={state.status === 'pending'}
+        label="Log in"
+        pendingLabel="Logging in…"
+      />
     </Form>
+  );
+}
+
+/** Connects the form to the account system and sends the user home after logging in. */
+export function LoginForm(): ReactElement {
+  const { login } = useAuth();
+  const router = useRouter();
+  const [state, setState] = useState<SubmitState>(idleState);
+
+  async function submit(input: LoginRequest): Promise<void> {
+    setState(pendingState);
+    try {
+      await login(input);
+      router.replace(routes.home); // stays "pending" until the page changes
+    } catch (error: unknown) {
+      setState({ status: 'failed', failure: toFormFailure(error) });
+    }
+  }
+
+  return (
+    <LoginFormView
+      state={state}
+      onSubmit={(input) => {
+        void submit(input);
+      }}
+    />
   );
 }

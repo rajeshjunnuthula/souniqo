@@ -14,7 +14,7 @@ const timeoutMs = 2000;
  */
 export async function getApiStatus(
   fetchImpl: typeof fetch = fetch,
-  baseUrl: string = process.env.API_URL ?? defaultApiUrl,
+  baseUrl: string = process.env['API_URL'] ?? defaultApiUrl,
 ): Promise<ApiStatus> {
   try {
     const response = await fetchImpl(`${baseUrl}/health/ready`, {

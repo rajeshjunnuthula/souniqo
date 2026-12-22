@@ -9,17 +9,59 @@ import { z } from 'zod';
  * Note: apps/worker has its own copy of the loading helper. If a third
  * consumer appears, move both into a shared package.
  */
-export const envSchema = z.object({
-  APP_ENV: z.enum(['development', 'test', 'production']).default('development'),
-  LOG_LEVEL: z.enum(['error', 'warn', 'info', 'debug']).default('info'),
-  API_HOST: z.string().min(1).default('127.0.0.1'),
-  API_PORT: z.coerce.number().int().min(1).max(65535).default(4000),
-  WEB_ORIGIN: z.url(),
-  DATABASE_URL: z
-    .string()
-    .regex(/^postgres(ql)?:\/\/.+/, 'must start with postgresql://'),
-  REDIS_URL: z.string().regex(/^rediss?:\/\/.+/, 'must start with redis://'),
-});
+export const envSchema = z
+  .object({
+    APP_ENV: z
+      .enum(['development', 'test', 'production'])
+      .default('development'),
+    LOG_LEVEL: z.enum(['error', 'warn', 'info', 'debug']).default('info'),
+    API_HOST: z.string().min(1).default('127.0.0.1'),
+    API_PORT: z.coerce.number().int().min(1).max(65535).default(4000),
+    WEB_ORIGIN: z.url(),
+    DATABASE_URL: z
+      .string()
+      .regex(/^postgres(ql)?:\/\/.+/, 'must start with postgresql://'),
+    REDIS_URL: z.string().regex(/^rediss?:\/\/.+/, 'must start with redis://'),
+
+    // Authentication
+    JWT_ACCESS_SECRET: z
+      .string()
+      .min(32, 'must be at least 32 characters')
+      .refine(
+        (value) => !value.startsWith('change-me'),
+        'replace the placeholder with a random secret',
+      ),
+    ACCESS_TOKEN_TTL_SECONDS: z.coerce
+      .number()
+      .int()
+      .min(5)
+      .max(3600)
+      .default(900),
+    REFRESH_TOKEN_TTL_DAYS: z.coerce.number().int().min(1).max(90).default(30),
+    // A just-rotated refresh token is answered with "retry" (not "theft") for this long.
+    REFRESH_GRACE_SECONDS: z.coerce.number().int().min(0).max(60).default(10),
+    // Where the website exposes this API (the Next.js proxy path). Scopes the refresh cookie.
+    API_PUBLIC_PATH: z
+      .string()
+      .regex(/^(\/[a-z0-9-]+)*$/, 'must look like /api, or be empty')
+      .default('/api'),
+    // How many reverse proxies in front of the API to trust for the client IP (0 = none).
+    TRUST_PROXY_HOPS: z.coerce.number().int().min(0).max(5).default(0),
+    // Off only for automated tests. Production refuses to start with it off.
+    RATE_LIMIT_ENABLED: z
+      .enum(['true', 'false'])
+      .default('true')
+      .transform((value) => value === 'true'),
+  })
+  .superRefine((env, context) => {
+    if (env.APP_ENV === 'production' && !env.RATE_LIMIT_ENABLED) {
+      context.addIssue({
+        code: 'custom',
+        path: ['RATE_LIMIT_ENABLED'],
+        message: 'cannot be turned off in production',
+      });
+    }
+  });
 
 export type Env = z.infer<typeof envSchema>;
 
@@ -61,7 +103,7 @@ export function findEnvFile(startDir: string): string | undefined {
 /** Loads the repository `.env` if present (real environment variables win). */
 export function loadEnv(): Env {
   const file = findEnvFile(process.cwd());
-  if (file) {
+  if (file !== undefined) {
     process.loadEnvFile(file);
   }
   return parseEnv(process.env);

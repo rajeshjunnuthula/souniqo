@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { HealthService } from './healthService.js';
 
-const healthy = { query: vi.fn().mockResolvedValue({}) };
+const healthy = { $queryRaw: vi.fn().mockResolvedValue([{}]) };
 const pingOk = { ping: vi.fn().mockResolvedValue('PONG') };
 
 describe('HealthService.ready', () => {
@@ -15,7 +15,7 @@ describe('HealthService.ready', () => {
 
   it('reports unavailable when Postgres fails', async () => {
     const service = new HealthService(
-      { query: vi.fn().mockRejectedValue(new Error('down')) },
+      { $queryRaw: vi.fn().mockRejectedValue(new Error('down')) },
       pingOk,
     );
     expect(await service.ready()).toEqual({
@@ -38,7 +38,7 @@ describe('HealthService.ready', () => {
     vi.useFakeTimers();
     try {
       const service = new HealthService(
-        { query: () => new Promise(() => undefined) },
+        { $queryRaw: () => new Promise(() => undefined) },
         pingOk,
       );
       const pending = service.ready();

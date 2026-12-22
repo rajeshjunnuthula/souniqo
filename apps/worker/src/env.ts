@@ -58,7 +58,7 @@ export function findEnvFile(startDir: string): string | undefined {
 /** Loads the repository `.env` if present (real environment variables win). */
 export function loadEnv(): Env {
   const file = findEnvFile(process.cwd());
-  if (file) {
+  if (file !== undefined) {
     process.loadEnvFile(file);
   }
   return parseEnv(process.env);

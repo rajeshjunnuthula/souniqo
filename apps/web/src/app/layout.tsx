@@ -1,5 +1,7 @@
 import type { Metadata } from 'next';
 import { Geist, Geist_Mono as GeistMono } from 'next/font/google';
+import type { ReactElement, ReactNode } from 'react';
+import { AuthProvider } from '@/components/auth/authProvider';
 import '@/styles/globals.css';
 import '@/styles/components.css';
 
@@ -18,10 +20,16 @@ export const metadata: Metadata = {
   description: 'Discover and stream music.',
 };
 
-export default function rootLayout({ children }: LayoutProps<'/'>) {
+export default function rootLayout({
+  children,
+}: {
+  children: ReactNode;
+}): ReactElement {
   return (
     <html lang="en" className={`${geistSans.variable} ${geistMono.variable}`}>
-      <body>{children}</body>
+      <body>
+        <AuthProvider>{children}</AuthProvider>
+      </body>
     </html>
   );
 }

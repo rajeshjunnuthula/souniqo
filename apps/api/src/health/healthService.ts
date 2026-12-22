@@ -1,11 +1,14 @@
 import { Inject, Injectable } from '@nestjs/common';
 import type { DependencyStatus, HealthReady } from '@souniqo/contracts';
-import { pgPoolToken, redisToken } from '../infra/tokens.js';
+import { prismaToken, redisToken } from '../infra/tokens.js';
 
 const probeTimeoutMs = 2000;
 
-interface Queryable {
-  query(sql: string): Promise<unknown>;
+interface DatabaseProbe {
+  $queryRaw(
+    query: TemplateStringsArray,
+    ...values: unknown[]
+  ): Promise<unknown>;
 }
 
 interface Pingable {
@@ -15,14 +18,14 @@ interface Pingable {
 @Injectable()
 export class HealthService {
   constructor(
-    @Inject(pgPoolToken) private readonly postgres: Queryable,
+    @Inject(prismaToken) private readonly database: DatabaseProbe,
     @Inject(redisToken) private readonly redis: Pingable,
   ) {}
 
   /** Checks every dependency needed to serve requests. Never throws. */
   async ready(): Promise<HealthReady> {
     const [postgres, redis] = await Promise.all([
-      this.probe(() => this.postgres.query('SELECT 1')),
+      this.probe(() => this.database.$queryRaw`SELECT 1`),
       this.probe(() => this.redis.ping()),
     ]);
     return {
@@ -39,10 +42,9 @@ export class HealthService {
       await Promise.race([
         check(),
         new Promise<never>((_, reject) => {
-          timer = setTimeout(
-            () => reject(new Error('probe timed out')),
-            probeTimeoutMs,
-          );
+          timer = setTimeout(() => {
+            reject(new Error('probe timed out'));
+          }, probeTimeoutMs);
         }),
       ]);
       return 'up';

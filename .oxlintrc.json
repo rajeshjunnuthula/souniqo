@@ -1,7 +1,7 @@
 {
   "$schema": "./node_modules/oxlint/configuration_schema.json",
   "rules": {
-    "typescript/no-explicit-any": "off",
+    "typescript/no-explicit-any": "error",
     "typescript/no-floating-promises": "error",
     "unicorn/filename-case": [
       "error",
@@ -16,7 +16,33 @@
         "onlyDeclarations": true,
         "properties": false
       }
-    ]
+    ],
+    "typescript/no-non-null-assertion": "error",
+    "typescript/no-unsafe-assignment": "error",
+    "typescript/no-unsafe-member-access": "error",
+    "typescript/no-unsafe-argument": "error",
+    "typescript/no-unsafe-call": "error",
+    "typescript/no-unsafe-return": "error",
+    "typescript/no-unsafe-type-assertion": "error",
+    "typescript/no-unnecessary-type-assertion": "error",
+    "typescript/switch-exhaustiveness-check": "error",
+    "typescript/strict-boolean-expressions": "error",
+    "typescript/prefer-nullish-coalescing": "error",
+    "typescript/no-misused-promises": "error",
+    "typescript/no-confusing-void-expression": "error",
+    "typescript/array-type": "error",
+    "typescript/only-throw-error": "error",
+    "typescript/prefer-promise-reject-errors": "error",
+    "typescript/ban-ts-comment": "error",
+    "eslint/eqeqeq": "error",
+    "eslint/curly": ["error", "all"],
+    "eslint/no-shadow": "error",
+    "eslint/no-param-reassign": "error",
+    "eslint/no-console": "error",
+    "eslint/prefer-const": "error",
+    "eslint/no-else-return": "error",
+    "eslint/no-var": "error",
+    "eslint/no-unused-vars": "error"
   },
   "env": {
     "node": true,
@@ -27,5 +53,13 @@
     "**/.next/**",
     "**/node_modules/**",
     "**/generated/**"
+  ],
+  "overrides": [
+    {
+      "files": ["**/*.spec.ts", "**/*.spec.tsx", "**/test/**"],
+      "rules": {
+        "typescript/no-unsafe-type-assertion": "off"
+      }
+    }
   ]
 }

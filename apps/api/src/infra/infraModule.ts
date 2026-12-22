@@ -6,16 +6,13 @@ import {
   type DynamicModule,
   type OnModuleDestroy,
 } from '@nestjs/common';
+import { createPrismaClient } from '@souniqo/database';
 import { Redis } from 'ioredis';
-import pg from 'pg';
 import type { Env } from '../env.js';
-import { envToken, pgPoolToken, redisToken } from './tokens.js';
-
-/** Max Postgres connections held by this process. Keep the total across all processes small. */
-const pgPoolMax = 5;
+import { envToken, prismaToken, redisToken } from './tokens.js';
 
 interface Closable {
-  end?: () => Promise<void>;
+  $disconnect?: () => Promise<void>;
   quit?: () => Promise<unknown>;
 }
 
@@ -26,7 +23,7 @@ export class InfraModule implements OnModuleDestroy {
   private readonly logger = new Logger(InfraModule.name);
 
   constructor(
-    @Inject(pgPoolToken) private readonly pool: Closable,
+    @Inject(prismaToken) private readonly prisma: Closable,
     @Inject(redisToken) private readonly redis: Closable,
   ) {}
 
@@ -36,19 +33,8 @@ export class InfraModule implements OnModuleDestroy {
       providers: [
         { provide: envToken, useValue: env },
         {
-          provide: pgPoolToken,
-          useFactory: () => {
-            const pool = new pg.Pool({
-              connectionString: env.DATABASE_URL,
-              max: pgPoolMax,
-              connectionTimeoutMillis: 2000,
-            });
-            // An idle client can error when Postgres restarts; do not crash the process.
-            pool.on('error', (error) =>
-              new Logger('PostgresPool').warn(error.message),
-            );
-            return pool;
-          },
+          provide: prismaToken,
+          useFactory: () => createPrismaClient(env.DATABASE_URL),
         },
         {
           provide: redisToken,
@@ -63,13 +49,13 @@ export class InfraModule implements OnModuleDestroy {
           },
         },
       ],
-      exports: [envToken, pgPoolToken, redisToken],
+      exports: [envToken, prismaToken, redisToken],
     };
   }
 
   async onModuleDestroy(): Promise<void> {
     const results = await Promise.allSettled([
-      this.pool.end?.(),
+      this.prisma.$disconnect?.(),
       this.redis.quit?.(),
     ]);
     for (const result of results) {

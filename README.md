@@ -51,6 +51,21 @@ Prisma 7 with PostgreSQL. The schema is `packages/database/prisma/schema.prisma`
 - Change the schema by editing `schema.prisma`, then `pnpm db:migrate -- --name what_changed`. Never edit a migration that has been applied anywhere else.
 - Integration tests run against their own `souniqotest` database, created automatically, so they can never touch development data.
 
+## Code standards (TypeScript)
+
+Strict by default, enforced by the compiler and the linter, so `pnpm typecheck` and `pnpm lint` must stay green. Never loosen a rule to make code pass; fix the code.
+
+- **Compiler** (`packages/config/tsconfig.base.json`, and the same flags in `apps/web/tsconfig.json`): `strict`, `noUncheckedIndexedAccess`, `exactOptionalPropertyTypes`, `noPropertyAccessFromIndexSignature`, `noImplicitOverride`, `noImplicitReturns`, `noFallthroughCasesInSwitch`, `noUnusedLocals`, `noUnusedParameters`, `verbatimModuleSyntax`. (The web app leaves `noUnused*` to the linter because Next.js's generated files break them.)
+- **No `any`, no `!`, no `as` in source.** Use `unknown` and narrow it, a type guard, or a Zod schema. Test doubles may use `as`, and only there.
+- **One source of truth for types:** Zod schemas in `packages/contracts`, with `z.infer` for the types. Do not re-declare them by hand.
+- **Always braces** on `if`/`else`/`for`/`while`; `===` only; explicit comparisons instead of truthiness (`value !== undefined`, not `if (value)`); `??` instead of `||` for defaults.
+- **`import type`** for types. Explicit return types on exported functions. Exhaustive `switch` on unions.
+- **Errors:** throw `ApiException` or `Error` subclasses, catch as `unknown`, never swallow, never `console` (use Nest's `Logger`).
+- **Index signatures** use brackets (`process.env['X']`) so a typo is a compile error.
+- Lint runs with `--deny-warnings`: a warning fails the build.
+
+Maintainability patterns (explicit return types, unions over boolean flags, named constants, config-driven logic, shared API logic, `Pick`/`Omit`/`Partial`, dependency injection) are written up, with examples from this repo, in the project skill `.claude/skills/souniqo-code-patterns/SKILL.md`. It applies to this repository only, and a local, git-ignored `CLAUDE.md` at the repo root imports it, so it loads whenever Claude Code works here.
+
 ## Naming
 
 camelCase for file names, variables, constants and functions (`healthService.ts`, `probeTimeoutMs`, `getApiStatus`). `pnpm lint` enforces file names and declared names.

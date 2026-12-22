@@ -31,7 +31,9 @@ export class WorkerService
   }
 
   async onApplicationShutdown(signal?: string): Promise<void> {
-    this.logger.log(`Shutting down${signal ? ` (${signal})` : ''}`);
+    this.logger.log(
+      `Shutting down${signal !== undefined ? ` (${signal})` : ''}`,
+    );
     await this.redis.quit();
   }
 }

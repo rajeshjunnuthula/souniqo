@@ -1,3 +1,5 @@
+import type { ReactElement } from 'react';
+import { AccountPanel } from '@/components/auth/accountPanel';
 import { StatusPill, type StatusTone } from '@/components/ui/statusPill';
 import { getApiStatus, type ApiStatus } from '@/lib/apiStatus';
 
@@ -13,7 +15,7 @@ const statusDisplay: Record<
   unreachable: { tone: 'danger', text: 'API not reachable' },
 };
 
-export default async function home() {
+export default async function home(): Promise<ReactElement> {
   const status = await getApiStatus();
   const { tone, text } = statusDisplay[status.state];
 
@@ -23,6 +25,7 @@ export default async function home() {
       <p className="home__lead">
         Discover and stream music. The foundation is up; features come next.
       </p>
+      <AccountPanel />
       <StatusPill tone={tone}>{text}</StatusPill>
     </main>
   );

@@ -9,14 +9,14 @@ if (existsSync(rootEnvFile)) {
   process.loadEnvFile(rootEnvFile);
 }
 
+const databaseUrl = process.env['DATABASE_URL'];
+
 export default defineConfig({
   schema: 'prisma/schema.prisma',
   migrations: {
     path: 'prisma/migrations',
   },
-  datasource: {
-    // `prisma generate` does not connect, so a missing value is fine there;
-    // migrate commands fail with a clear message if it is unset.
-    url: process.env.DATABASE_URL,
-  },
+  // `prisma generate` does not connect, so a missing value is fine there;
+  // migrate commands fail with a clear message if it is unset.
+  datasource: databaseUrl === undefined ? {} : { url: databaseUrl },
 });

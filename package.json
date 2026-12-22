@@ -17,7 +17,7 @@
     "db:generate": "turbo run db:generate",
     "db:migrate": "pnpm --filter @souniqo/database run db:migrate",
     "db:migrateDeploy": "pnpm --filter @souniqo/database run db:migrateDeploy",
-    "lint": "oxlint --type-aware apps packages",
+    "lint": "oxlint --type-aware --deny-warnings apps packages",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "infra:up": "docker compose -f infra/compose.yaml up -d --wait",

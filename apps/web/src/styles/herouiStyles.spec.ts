@@ -25,7 +25,9 @@ const stylesComponentsDir = path.join(
 function sourceFiles(dir: string): string[] {
   return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
     const full = path.join(dir, entry.name);
-    if (entry.isDirectory()) return sourceFiles(full);
+    if (entry.isDirectory()) {
+      return sourceFiles(full);
+    }
     const isSource =
       /\.tsx?$/.test(entry.name) && !entry.name.includes('.spec.');
     return isSource ? [full] : [];
@@ -40,9 +42,11 @@ function usedHeroUiComponents(): string[] {
     for (const match of code.matchAll(
       /import\s*\{([^}]+)\}\s*from\s*['"]@heroui\/react['"]/g,
     )) {
-      for (const part of match[1]!.split(',')) {
-        const name = part.trim().split(/\s+as\s+/)[0]!;
-        if (name && !name.startsWith('type ')) names.add(name);
+      for (const part of (match[1] ?? '').split(',')) {
+        const name = part.trim().split(/\s+as\s+/)[0] ?? '';
+        if (name && !name.startsWith('type ')) {
+          names.add(name);
+        }
       }
     }
   }
@@ -71,7 +75,9 @@ describe('HeroUI stylesheet imports', () => {
     'imports the stylesheet for %s (if it has one)',
     (component) => {
       const stylesheet = stylesheetFor(component);
-      if (!stylesheet) return; // e.g. Form renders a plain <form> and has no stylesheet
+      if (stylesheet === undefined) {
+        return;
+      } // e.g. Form renders a plain <form> and has no stylesheet
       expect(
         globalsCss,
         `${component} is used but globals.css has no import for it. Add: @import '@heroui/styles/components/${stylesheet}.css' layer(components);`,
