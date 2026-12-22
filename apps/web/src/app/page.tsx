@@ -1,5 +1,6 @@
 import type { ReactElement } from 'react';
 import { AccountPanel } from '@/components/auth/accountPanel';
+import { HomeSwitch } from '@/components/home/homeSwitch';
 import { StatusPill, type StatusTone } from '@/components/ui/statusPill';
 import { getApiStatus, type ApiStatus } from '@/lib/apiStatus';
 
@@ -20,13 +21,15 @@ export default async function home(): Promise<ReactElement> {
   const { tone, text } = statusDisplay[status.state];
 
   return (
-    <main className="home">
-      <h1>SOUNIQO</h1>
-      <p className="home__lead">
-        Discover and stream music. The foundation is up; features come next.
-      </p>
-      <AccountPanel />
-      <StatusPill tone={tone}>{text}</StatusPill>
-    </main>
+    <HomeSwitch
+      landing={
+        <main className="home">
+          <h1>SOUNIQO</h1>
+          <p className="home__lead">Discover and stream music.</p>
+          <AccountPanel />
+          <StatusPill tone={tone}>{text}</StatusPill>
+        </main>
+      }
+    />
   );
 }

@@ -1,12 +1,18 @@
 import {
   apiErrorResponseSchema,
+  streamLinkResponseSchema,
+  trackPageResponseSchema,
   userResponseSchema,
   type LoginRequest,
   type PublicUser,
   type RegisterRequest,
+  type SearchTracksQuery,
+  type StreamLink,
+  type TrackPage,
+  type TrendingTracksQuery,
 } from '@souniqo/contracts';
-import { ApiError } from './apiError';
-import { apiBasePath, apiPaths } from './apiPaths';
+import { ApiError, isAbortError } from './apiError';
+import { apiBasePath, apiPaths, streamLinkPath } from './apiPaths';
 
 const refreshRetryDelayMs = 150;
 const networkErrorMessage = "Can't reach SOUNIQO right now.";
@@ -17,11 +23,50 @@ const jsonHeaders = {
   'Content-Type': 'application/json',
 } as const;
 
+/** What can be changed per call. `signal` cancels the request (the call then rejects with an abort error). */
+export interface CallOptions {
+  signal?: AbortSignal | undefined;
+}
+
+/** The search the API accepts, as the page has it: `limit` is optional (the API has a default). */
+export type SearchInput = Pick<SearchTracksQuery, 'q' | 'cursor'> &
+  Partial<Pick<SearchTracksQuery, 'limit'>>;
+export type TrendingInput = Pick<TrendingTracksQuery, 'genre' | 'cursor'> &
+  Partial<Pick<TrendingTracksQuery, 'limit'>>;
+
 export interface ApiClient {
   register(input: RegisterRequest): Promise<PublicUser>;
   login(input: LoginRequest): Promise<PublicUser>;
   logout(): Promise<void>;
   currentUser(): Promise<PublicUser>;
+  searchTracks(input: SearchInput, options?: CallOptions): Promise<TrackPage>;
+  trendingTracks(
+    input?: TrendingInput,
+    options?: CallOptions,
+  ): Promise<TrackPage>;
+  /** A fresh play link. Never keep one: ask again when it is needed. */
+  streamLink(trackId: string, options?: CallOptions): Promise<StreamLink>;
+}
+
+/** Anything with a `safeParse`, which every Zod schema has. Lets this file avoid importing Zod. */
+interface Parser<Value> {
+  safeParse(
+    input: unknown,
+  ): { success: true; data: Value } | { success: false };
+}
+
+/** `?a=1&b=2` for the values that are set, or an empty string when none are. */
+export function queryString(
+  params: Readonly<Record<string, string | number | undefined>>,
+): string {
+  const search = new URLSearchParams();
+  for (const [name, value] of Object.entries(params)) {
+    if (value !== undefined) {
+      search.set(name, String(value));
+    }
+  }
+  const text = search.toString();
+  return text === '' ? '' : `?${text}`;
 }
 
 export interface ApiClientOptions {
@@ -63,6 +108,7 @@ export function createApiClient(options: ApiClientOptions = {}): ApiClient {
     method: HttpMethod,
     path: string,
     body?: object,
+    signal?: AbortSignal,
   ): Promise<Response> {
     try {
       return await fetchImpl(`${basePath}${path}`, {
@@ -70,8 +116,13 @@ export function createApiClient(options: ApiClientOptions = {}): ApiClient {
         credentials: 'same-origin',
         headers: jsonHeaders,
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+        ...(signal === undefined ? {} : { signal }),
       });
-    } catch {
+    } catch (error) {
+      if (isAbortError(error)) {
+        // Cancelled on purpose: callers ignore it, so it must not look like a network failure.
+        throw error;
+      }
       throw new ApiError({
         status: 0,
         code: 'NETWORK_ERROR',
@@ -115,8 +166,12 @@ export function createApiClient(options: ApiClientOptions = {}): ApiClient {
     throw await failureOf(response);
   }
 
-  async function userFrom(response: Response): Promise<PublicUser> {
-    const parsed = userResponseSchema.safeParse(await readJson(response));
+  /** The body of a successful answer, checked against the shared contract. */
+  async function parsedBody<Value>(
+    response: Response,
+    schema: Parser<Value>,
+  ): Promise<Value> {
+    const parsed = schema.safeParse(await readJson(response));
     if (!parsed.success) {
       throw new ApiError({
         status: response.status,
@@ -124,7 +179,11 @@ export function createApiClient(options: ApiClientOptions = {}): ApiClient {
         message: unexpectedResponseMessage,
       });
     }
-    return parsed.data.data.user;
+    return parsed.data;
+  }
+
+  async function userFrom(response: Response): Promise<PublicUser> {
+    return (await parsedBody(response, userResponseSchema)).data.user;
   }
 
   /** Renews the session cookies. */
@@ -157,8 +216,9 @@ export function createApiClient(options: ApiClientOptions = {}): ApiClient {
   async function authenticated(
     method: HttpMethod,
     path: string,
+    signal?: AbortSignal,
   ): Promise<Response> {
-    const first = await exchange(method, path);
+    const first = await exchange(method, path, undefined, signal);
     if (first.ok) {
       return first;
     }
@@ -167,7 +227,7 @@ export function createApiClient(options: ApiClientOptions = {}): ApiClient {
       throw failure;
     }
     await renewSessionOnce();
-    return expectOk(await exchange(method, path));
+    return expectOk(await exchange(method, path, undefined, signal));
   }
 
   return {
@@ -181,5 +241,34 @@ export function createApiClient(options: ApiClientOptions = {}): ApiClient {
       await expectOk(await exchange('POST', apiPaths.logout));
     },
     currentUser: async () => userFrom(await authenticated('GET', apiPaths.me)),
+    searchTracks: async (input, { signal } = {}) =>
+      (
+        await parsedBody(
+          await authenticated(
+            'GET',
+            `${apiPaths.searchTracks}${queryString(input)}`,
+            signal,
+          ),
+          trackPageResponseSchema,
+        )
+      ).data,
+    trendingTracks: async (input = {}, { signal } = {}) =>
+      (
+        await parsedBody(
+          await authenticated(
+            'GET',
+            `${apiPaths.trendingTracks}${queryString(input)}`,
+            signal,
+          ),
+          trackPageResponseSchema,
+        )
+      ).data,
+    streamLink: async (trackId, { signal } = {}) =>
+      (
+        await parsedBody(
+          await authenticated('GET', streamLinkPath(trackId), signal),
+          streamLinkResponseSchema,
+        )
+      ).data,
   };
 }

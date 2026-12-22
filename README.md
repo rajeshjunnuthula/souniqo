@@ -60,7 +60,7 @@ Four routes serve the music. All of them need a login; the audio itself is never
 | Route                                           | Answers                                                          |
 | ----------------------------------------------- | ---------------------------------------------------------------- |
 | `GET /v1/tracks/search?q=&limit=&cursor=`       | A page of tracks plus `nextCursor`                               |
-| `GET /v1/tracks/trending?genre=&limit=&cursor=` | The same, for what is trending (`genre` from a fixed list of 49) |
+| `GET /v1/tracks/trending?genre=&limit=&cursor=` | The same, for what is trending (`genre` from a fixed list of 50) |
 | `GET /v1/tracks/:id`                            | One track (`:id` is our own UUID, never an Audius id)            |
 | `GET /v1/tracks/:id/stream`                     | `{ url, expiresAt }`: a fresh play link, valid about 15 minutes  |
 
@@ -100,6 +100,21 @@ Maintainability patterns (explicit return types, unions over boolean flags, name
 camelCase for file names, variables, constants and functions (`healthService.ts`, `probeTimeoutMs`, `getApiStatus`). `pnpm lint` enforces file names and declared names.
 
 Exceptions, because a tool or the language requires them: React components, classes and types stay PascalCase (`StatusPill`, `HealthService`, `type Env`); environment variable names stay `UPPER_SNAKE_CASE` (`DATABASE_URL`); CSS class names and custom properties stay kebab-case (`status-pill__dot`, `--color-success`); tool-mandated file names (`next.config.ts`, `tsconfig.json`, `README.md`, `.env.example`) are kept.
+
+## Using the website
+
+Log in and you get the app: a sidebar on the left (Home, Search, your name and Log out), the player along the top, and the page below. On a phone the sidebar becomes a bar at the bottom with the player just above it. Visitors who are not logged in see only the landing page; any other page sends them to `/login`.
+
+| Page            | What it does                                                                                                                                                  |
+| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `/`             | A search box, then "Trending now" as a row of covers. The dropdown narrows it to one of 50 genres.                                                            |
+| `/search?q=...` | Press Enter in the search box to see results as rows. "Load more" adds the next page. The words are in the address, so Back, Forward and sharing a link work. |
+
+- **Searching:** it runs on Enter or the search key, never while typing. That keeps well inside the limits (30 a minute per IP, 120 an hour per user).
+- **Playing:** press a cover or a row. The rest of that list becomes the queue, so Next and Previous move through it. Pressing the track that is already loaded pauses or resumes it. Music keeps playing while you move between pages, and stops when you log out.
+- **Player:** previous, play or pause, next, a seek bar with both times, and volume (remembered between visits). Media keys, headphone buttons and the lock screen work too.
+- **If something goes wrong:** a list shows the reason and a "Try again" button (the music service is down, you are offline, or you hit a limit and need to wait). A track that was taken down is skipped with a notice; after three in a row the player stops.
+- **Colours:** warm neutrals only (cream, fossil, ash, charcoal, carbon). Edit the tokens at the top of `globals.css` to change them.
 
 ## UI components and styling (apps/web)
 
