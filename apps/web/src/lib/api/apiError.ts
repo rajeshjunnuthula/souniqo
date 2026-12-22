@@ -30,3 +30,8 @@ export class ApiError extends Error {
     this.retryAfterSeconds = init.retryAfterSeconds;
   }
 }
+
+/** True when a request was cancelled on purpose (for example a newer search replaced it). Not a failure. */
+export function isAbortError(error: unknown): boolean {
+  return error instanceof DOMException && error.name === 'AbortError';
+}

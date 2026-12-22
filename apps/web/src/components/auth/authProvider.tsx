@@ -14,7 +14,8 @@ import {
   type ReactElement,
   type ReactNode,
 } from 'react';
-import { createApiClient, type ApiClient } from '@/lib/api/apiClient';
+import type { ApiClient } from '@/lib/api/apiClient';
+import { defaultApiClient } from '@/lib/api/defaultClient';
 
 /** Who is looking at the page. `loading` lasts only until the first answer from the API. */
 export type AuthState =
@@ -30,7 +31,6 @@ export interface AuthContextValue {
 }
 
 const AuthContext = createContext<AuthContextValue | undefined>(undefined);
-const defaultClient = createApiClient();
 
 export interface AuthProviderProps {
   /** The API client to use; tests pass a fake. */
@@ -39,7 +39,7 @@ export interface AuthProviderProps {
 }
 
 export function AuthProvider({
-  client = defaultClient,
+  client = defaultApiClient,
   children,
 }: AuthProviderProps): ReactElement {
   const [state, setState] = useState<AuthState>({ status: 'loading' });

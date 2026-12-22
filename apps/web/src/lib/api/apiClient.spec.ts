@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
-import { createApiClient, parseRetryAfter } from './apiClient';
-import { ApiError } from './apiError';
-import { apiPaths } from './apiPaths';
+import { createApiClient, parseRetryAfter, queryString } from './apiClient';
+import { ApiError, isAbortError } from './apiError';
+import { apiPaths, streamLinkPath } from './apiPaths';
 
 const user = {
   id: '019b2c00-0000-7000-8000-000000000001',
@@ -367,5 +367,263 @@ describe('options', () => {
     });
     await createApiClient({ fetchImpl, basePath: '/internal' }).currentUser();
     expect(calls).toEqual([`GET /internal${apiPaths.me}`]);
+  });
+});
+
+const track = {
+  id: '019b2c00-0000-7000-8000-0000000000aa',
+  title: 'Lofi',
+  artistName: 'Someone',
+  albumName: null,
+  artworkUrl: 'https://cdn.example/a.jpg',
+  durationMs: 215_000,
+  genre: 'Electronic',
+};
+const pageBody = (nextCursor: string | null = null) => ({
+  data: { tracks: [track], nextCursor },
+  meta: { requestId: 'req_1' },
+});
+const linkBody = {
+  data: {
+    url: 'https://creator.example/signed',
+    expiresAt: '2026-12-22T12:00:00.000Z',
+  },
+  meta: { requestId: 'req_1' },
+};
+const searchUrl = (query: string) => `/api${apiPaths.searchTracks}${query}`;
+const trendingUrl = (query = '') => `/api${apiPaths.trendingTracks}${query}`;
+const streamUrl = `/api${streamLinkPath(track.id)}`;
+
+describe('queryString', () => {
+  it('is empty when nothing is set', () => {
+    expect(queryString({})).toBe('');
+    expect(queryString({ genre: undefined })).toBe('');
+  });
+
+  it('keeps only the values that are set, as text', () => {
+    expect(queryString({ q: 'love', limit: 20, cursor: undefined })).toBe(
+      '?q=love&limit=20',
+    );
+  });
+
+  it('encodes characters that would change the meaning of the address', () => {
+    const text = queryString({ q: 'rock & roll #1 =50%/日本' });
+    // One parameter: no separator, one "=", and nothing that would end the query early.
+    expect(text).not.toMatch(/[&# ]/);
+    expect(text.split('=')).toHaveLength(2);
+    expect(new URLSearchParams(text).get('q')).toBe('rock & roll #1 =50%/日本');
+  });
+});
+
+describe('searchTracks', () => {
+  it('asks for the page with the session cookies and returns the tracks', async () => {
+    const { fetchImpl, requests } = scriptedNetwork({
+      [`GET ${searchUrl('?q=love&limit=10')}`]: [reply(pageBody('abc'))],
+    });
+    const page = await createApiClient({ fetchImpl }).searchTracks({
+      q: 'love',
+      limit: 10,
+    });
+    expect(page).toEqual({ tracks: [track], nextCursor: 'abc' });
+    expect(requests[0]?.init?.credentials).toBe('same-origin');
+  });
+
+  it('sends the cursor for the next page and leaves out what is not set', async () => {
+    const { fetchImpl, calls } = scriptedNetwork({
+      [`GET ${searchUrl('?q=love&cursor=next1')}`]: [reply(pageBody())],
+    });
+    await createApiClient({ fetchImpl }).searchTracks({
+      q: 'love',
+      cursor: 'next1',
+    });
+    expect(calls).toEqual([`GET ${searchUrl('?q=love&cursor=next1')}`]);
+  });
+
+  it('refuses an answer that does not match the contract (an http picture here)', async () => {
+    const bad = pageBody();
+    bad.data.tracks = [{ ...track, artworkUrl: 'http://cdn.example/a.jpg' }];
+    const { fetchImpl } = scriptedNetwork({
+      [`GET ${searchUrl('?q=love')}`]: [reply(bad)],
+    });
+    await expect(
+      createApiClient({ fetchImpl }).searchTracks({ q: 'love' }),
+    ).rejects.toMatchObject({ code: 'INVALID_RESPONSE' });
+  });
+
+  it('renews an expired session once and retries the same search', async () => {
+    const { fetchImpl, calls } = scriptedNetwork({
+      [`GET ${searchUrl('?q=love')}`]: [
+        reply(errorBody('ACCESS_TOKEN_EXPIRED'), 401),
+        reply(pageBody()),
+      ],
+      [`POST ${refreshUrl}`]: [reply(userBody)],
+    });
+    await createApiClient({ fetchImpl }).searchTracks({ q: 'love' });
+    expect(calls).toEqual([
+      `GET ${searchUrl('?q=love')}`,
+      `POST ${refreshUrl}`,
+      `GET ${searchUrl('?q=love')}`,
+    ]);
+  });
+
+  it('does not try to renew for a visitor who is not logged in', async () => {
+    const { fetchImpl, calls } = scriptedNetwork({
+      [`GET ${searchUrl('?q=love')}`]: [
+        reply(errorBody('UNAUTHENTICATED'), 401),
+      ],
+    });
+    await expect(
+      createApiClient({ fetchImpl }).searchTracks({ q: 'love' }),
+    ).rejects.toMatchObject({ status: 401, code: 'UNAUTHENTICATED' });
+    expect(calls).toHaveLength(1);
+  });
+
+  it('reports how long to wait when the search limit is hit', async () => {
+    const { fetchImpl } = scriptedNetwork({
+      [`GET ${searchUrl('?q=love')}`]: [
+        reply(errorBody('RATE_LIMITED', 'Too many.'), 429, {
+          'Retry-After': '42',
+        }),
+      ],
+    });
+    await expect(
+      createApiClient({ fetchImpl }).searchTracks({ q: 'love' }),
+    ).rejects.toMatchObject({
+      status: 429,
+      code: 'RATE_LIMITED',
+      retryAfterSeconds: 42,
+    });
+  });
+
+  it.each([
+    [502, 'UPSTREAM_UNAVAILABLE'],
+    [503, 'SERVICE_UNAVAILABLE'],
+  ])('reports a %d as %s', async (status, code) => {
+    const { fetchImpl } = scriptedNetwork({
+      [`GET ${searchUrl('?q=love')}`]: [reply(errorBody(code), status)],
+    });
+    await expect(
+      createApiClient({ fetchImpl }).searchTracks({ q: 'love' }),
+    ).rejects.toMatchObject({ status, code });
+  });
+});
+
+describe('trendingTracks', () => {
+  it('works with no options at all', async () => {
+    const { fetchImpl, calls } = scriptedNetwork({
+      [`GET ${trendingUrl()}`]: [reply(pageBody())],
+    });
+    await expect(
+      createApiClient({ fetchImpl }).trendingTracks(),
+    ).resolves.toEqual({ tracks: [track], nextCursor: null });
+    expect(calls).toEqual([`GET ${trendingUrl()}`]);
+  });
+
+  it('sends the genre and limit', async () => {
+    const { fetchImpl, calls } = scriptedNetwork({
+      [`GET ${trendingUrl('?genre=Hip-Hop%2FRap&limit=5')}`]: [
+        reply(pageBody()),
+      ],
+    });
+    await createApiClient({ fetchImpl }).trendingTracks({
+      genre: 'Hip-Hop/Rap',
+      limit: 5,
+    });
+    expect(calls).toHaveLength(1);
+  });
+});
+
+describe('streamLink', () => {
+  it('returns the play link', async () => {
+    const { fetchImpl } = scriptedNetwork({
+      [`GET ${streamUrl}`]: [reply(linkBody)],
+    });
+    await expect(
+      createApiClient({ fetchImpl }).streamLink(track.id),
+    ).resolves.toEqual(linkBody.data);
+  });
+
+  it('refuses a link that is not https', async () => {
+    const { fetchImpl } = scriptedNetwork({
+      [`GET ${streamUrl}`]: [
+        reply({
+          ...linkBody,
+          data: { ...linkBody.data, url: 'http://x.example/a' },
+        }),
+      ],
+    });
+    await expect(
+      createApiClient({ fetchImpl }).streamLink(track.id),
+    ).rejects.toMatchObject({ code: 'INVALID_RESPONSE' });
+  });
+
+  it('keeps the track id from changing the path', async () => {
+    expect(streamLinkPath('a/b?c')).toBe('/v1/tracks/a%2Fb%3Fc/stream');
+  });
+
+  it('reports a removed track as 410 TRACK_UNAVAILABLE', async () => {
+    const { fetchImpl } = scriptedNetwork({
+      [`GET ${streamUrl}`]: [reply(errorBody('TRACK_UNAVAILABLE'), 410)],
+    });
+    await expect(
+      createApiClient({ fetchImpl }).streamLink(track.id),
+    ).rejects.toMatchObject({ status: 410, code: 'TRACK_UNAVAILABLE' });
+  });
+});
+
+describe('cancelling a request', () => {
+  it('passes the signal to fetch', async () => {
+    const controller = new AbortController();
+    const { fetchImpl, requests } = scriptedNetwork({
+      [`GET ${searchUrl('?q=love')}`]: [reply(pageBody())],
+    });
+    await createApiClient({ fetchImpl }).searchTracks(
+      { q: 'love' },
+      { signal: controller.signal },
+    );
+    expect(requests[0]?.init?.signal).toBe(controller.signal);
+  });
+
+  it('keeps the signal on the retry after a session renewal, but not on the renewal itself', async () => {
+    const controller = new AbortController();
+    const { fetchImpl, requests } = scriptedNetwork({
+      [`GET ${searchUrl('?q=love')}`]: [
+        reply(errorBody('ACCESS_TOKEN_EXPIRED'), 401),
+        reply(pageBody()),
+      ],
+      [`POST ${refreshUrl}`]: [reply(userBody)],
+    });
+    await createApiClient({ fetchImpl }).searchTracks(
+      { q: 'love' },
+      { signal: controller.signal },
+    );
+    const signals = requests.map((request) => request.init?.signal);
+    // A renewal is shared by every request waiting on it, so one caller cancelling must not stop it.
+    expect(signals).toEqual([controller.signal, undefined, controller.signal]);
+  });
+
+  it('rejects with the abort error itself, not a NETWORK_ERROR, so callers can ignore it', async () => {
+    const controller = new AbortController();
+    const fetchImpl: typeof fetch = (_input, init) =>
+      new Promise((_resolve, reject) => {
+        init?.signal?.addEventListener('abort', () => {
+          reject(new DOMException('Aborted', 'AbortError'));
+        });
+      });
+    const pending = createApiClient({ fetchImpl }).searchTracks(
+      { q: 'love' },
+      { signal: controller.signal },
+    );
+    controller.abort();
+    const error: unknown = await pending.catch((caught: unknown) => caught);
+    expect(isAbortError(error)).toBe(true);
+    expect(error).not.toBeInstanceOf(ApiError);
+  });
+
+  it('still reports an ordinary network failure as NETWORK_ERROR', async () => {
+    const fetchImpl: typeof fetch = () => Promise.reject(new TypeError('fail'));
+    await expect(
+      createApiClient({ fetchImpl }).searchTracks({ q: 'love' }),
+    ).rejects.toMatchObject({ code: 'NETWORK_ERROR', status: 0 });
   });
 });

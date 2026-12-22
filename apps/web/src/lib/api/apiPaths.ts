@@ -11,4 +11,11 @@ export const apiPaths = {
   refresh: '/v1/auth/refresh',
   logout: '/v1/auth/logout',
   me: '/v1/me',
+  searchTracks: '/v1/tracks/search',
+  trendingTracks: '/v1/tracks/trending',
 } as const;
+
+/** The play-link endpoint of one track (`trackId` is our own id, never a provider id). */
+export function streamLinkPath(trackId: string): string {
+  return `/v1/tracks/${encodeURIComponent(trackId)}/stream`;
+}

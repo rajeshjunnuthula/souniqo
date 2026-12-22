@@ -301,6 +301,20 @@ Do not create a second competing backend in Next.js Route Handlers or Server Act
 
 The audio player is a Client Component built on the browser's audio capabilities. Validate the chosen approach against required features: streaming URL playback, queue management, seeking, keyboard and media-key controls, and behavior when the tab is in the background.
 
+#### 4.1.1 Web app as built (slice 2d)
+
+What the code does today, verified in real Chrome against the real API and Audius (ADR-020).
+
+| Piece | Behaviour |
+|---|---|
+| Frame | `AppFrame` in the root layout decides what surrounds a page: members get the sidebar and player (`shell`), visitors get the page alone, and a visitor on a members-only page is sent to `/login`. The rule is one pure function (`frameModeFor`). |
+| Player | One `<audio>` element lives in the root layout (`PlayerProvider`), so playback survives navigation. All logic is in `PlayerController`, a plain class with no React, tested with a fake audio element. The page subscribes to two channels: state (queue, status) and position (changes about four times a second), so lists do not re-render every tick. |
+| Play links | Asked for when a track starts, never stored. A paused track gets a new link on resume when the old one has under 30 s left. If the audio fails midway, one new link is fetched and playback continues from the same second; a second failure before it plays again is reported. A removed track is skipped with a notice (at most three in a row). |
+| Lists | `TrackListLoader` (plain class) loads a list page by page: first page, Load more, retry, cancelling when the search or genre changes. A late answer from an older request is ignored. |
+| Search | Runs on Enter; the text lives in `/search?q=`. The page cleans the text the way the API does and does not call the API for an empty or over-long search. |
+| Look | Layout follows Apple Music's desktop web player (sidebar, top player bar, cover rows). Palette is warm neutrals only; the accent is the text colour itself. All colours are tokens in `globals.css`. |
+| Media keys | `navigator.mediaSession` shows the track on the lock screen and routes the media keys and headphone buttons to the player. |
+
 ### 4.2 NestJS API
 
 The API is stateless and responsible for:
@@ -1205,6 +1219,7 @@ Create one short ADR per decision, recording context, options, decision, trade-o
 | ADR-017 | Strict TypeScript standard: maximal compiler flags plus type-aware lint rules (no `any`, `!`, `as` in source; braces; explicit boolean checks), enforced in CI with `--deny-warnings`. Decided 2026-12-22. | Accepted |
 | ADR-018 | Auth as built: Argon2id; 15-minute access JWT plus rotating opaque refresh token in HttpOnly cookies; both cookies live for the login lifetime so an expired access token is distinguishable from no login; Origin check instead of a CSRF token; in-memory rate limits (single API process). Details in 12.1. | Accepted |
 | ADR-019 | Catalog as built: provider code lives inside the API (`musicProviders/`), not a new package; the play link is JSON `{ url, expiresAt }`, not a 302 redirect, so the web app controls retries and never navigates to a signed address; every catalog route needs a login; unplayable tracks are hidden; search pages are cached 60 s and kept 6 h as a stale fallback (not 24 h, to bound Redis memory); play links are never stored. Details in 8.1. Decided 2026-12-22. | Accepted |
+| ADR-020 | Web app as built: the layout follows Apple Music's web player (sidebar, player along the top, covers and rows), with a warm-neutral palette and no brand colour; one `<audio>` in the root layout so music survives navigation; player and list loading are plain classes tested without a browser; search runs on Enter, not while typing; play links are asked for on demand and never stored. Details in 4.1.1. Decided 2026-12-22. | Accepted |
 
 ---
 

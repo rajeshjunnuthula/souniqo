@@ -2,6 +2,8 @@ import type { Metadata } from 'next';
 import { Geist, Geist_Mono as GeistMono } from 'next/font/google';
 import type { ReactElement, ReactNode } from 'react';
 import { AuthProvider } from '@/components/auth/authProvider';
+import { AppFrame } from '@/components/shell/appFrame';
+import { PlayerProvider } from '@/components/player/playerProvider';
 import '@/styles/globals.css';
 import '@/styles/components.css';
 
@@ -28,7 +30,11 @@ export default function rootLayout({
   return (
     <html lang="en" className={`${geistSans.variable} ${geistMono.variable}`}>
       <body>
-        <AuthProvider>{children}</AuthProvider>
+        <AuthProvider>
+          <PlayerProvider>
+            <AppFrame>{children}</AppFrame>
+          </PlayerProvider>
+        </AuthProvider>
       </body>
     </html>
   );

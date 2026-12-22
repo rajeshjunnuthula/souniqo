@@ -24,33 +24,51 @@
 @import '@heroui/styles/components/input-group.css' layer(components);
 @import '@heroui/styles/components/label.css' layer(components);
 @import '@heroui/styles/components/link.css' layer(components);
+@import '@heroui/styles/components/list-box.css' layer(components);
+@import '@heroui/styles/components/list-box-item.css' layer(components);
+@import '@heroui/styles/components/popover.css' layer(components);
+@import '@heroui/styles/components/search-field.css' layer(components);
+@import '@heroui/styles/components/select.css' layer(components);
+@import '@heroui/styles/components/skeleton.css' layer(components);
+@import '@heroui/styles/components/slider.css' layer(components);
 @import '@heroui/styles/components/spinner.css' layer(components);
 @import '@heroui/styles/components/textfield.css' layer(components);
 
 :root {
+  /*
+   * Palette: warm neutrals only. Light is cream and fossil with carbon text; dark is carbon and
+   * charcoal with cream text; ash is the quiet grey in between. No bright brand color: the
+   * "accent" is the text color itself, so buttons, links and highlights are carbon (or cream).
+   */
+
   /* Color: surfaces and text */
-  --color-bg: #ffffff;
-  --color-text: #171717;
-  --color-text-muted: #5c5c5c;
-  --color-border: rgb(0 0 0 / 0.18);
-  --color-separator: rgb(0 0 0 / 0.1);
+  --color-bg: #faf8f3; /* cream */
+  --color-text: #1a1a18; /* carbon */
+  --color-text-muted: #66625a; /* ash */
+  --color-border: rgb(26 26 24 / 0.2);
+  --color-separator: rgb(26 26 24 / 0.1);
+  --color-hover: rgb(26 26 24 / 0.05);
+  --color-selected: rgb(26 26 24 / 0.08);
+  --color-sidebar: #f1eee6;
+  /* Translucent bars (the player): the page shows through, blurred */
+  --color-glass: rgb(250 248 243 / 0.84);
 
   /* Color: raised surfaces, neutrals and form fields */
-  --color-surface: #ffffff;
-  --color-surface-2: #f6f6f7;
-  --color-surface-3: #eeeef0;
-  --color-neutral: #ececee;
-  --color-neutral-text: #171717;
-  --color-field-bg: #ffffff;
+  --color-surface: #faf8f3;
+  --color-surface-2: #ece8de;
+  --color-surface-3: #e0dbcd; /* fossil */
+  --color-neutral: #e6e1d5;
+  --color-neutral-text: #1a1a18;
+  --color-field-bg: #fffefb;
 
-  /* Color: brand */
-  --color-accent: #6d28d9;
-  --color-accent-contrast: #ffffff;
+  /* Color: "brand" is simply carbon on cream */
+  --color-accent: #1a1a18;
+  --color-accent-contrast: #faf8f3;
 
-  /* Color: status */
-  --color-success: #10b981;
-  --color-warning: #f59e0b;
-  --color-danger: #ef4444;
+  /* Color: status (muted moss, khaki and clay, so even warnings stay in the palette) */
+  --color-success: #4f5f47;
+  --color-warning: #7a6a3c;
+  --color-danger: #8a3f38;
 
   /* Typography */
   --font-sans:
@@ -59,14 +77,18 @@
   --font-mono:
     var(--font-geist-mono), ui-monospace, 'SF Mono', Menlo, monospace;
 
+  --font-size-xs: 0.75rem;
   --font-size-sm: 0.875rem;
   --font-size-md: 1rem;
   --font-size-lg: 1.125rem;
   --font-size-xl: 1.5rem;
+  --font-size-title: 2rem;
   --font-size-display: 3rem;
 
   --font-weight-regular: 400;
+  --font-weight-medium: 500;
   --font-weight-semibold: 600;
+  --font-weight-bold: 700;
 
   --line-height-tight: 1.1;
   --line-height-body: 1.6;
@@ -77,31 +99,52 @@
   --space-2: 0.5rem;
   --space-3: 0.75rem;
   --space-4: 1rem;
+  --space-5: 1.25rem;
   --space-6: 1.5rem;
   --space-8: 2rem;
+  --space-10: 2.5rem;
 
   /* Shape */
+  --radius-sm: 0.375rem;
+  --radius-md: 0.625rem;
+  --radius-lg: 0.875rem;
   --radius-pill: 999px;
+  --shadow-cover: 0 6px 18px rgb(0 0 0 / 0.2);
+  --blur-glass: blur(24px) saturate(1.6);
 
   /* Layout */
   --measure-body: 28rem;
+  --sidebar-width: 15rem;
+  --player-height: 4.5rem;
+  --tabbar-height: 3.5rem;
+  --cover-size-sm: 2.5rem;
+  --cover-size-card: 10.5rem;
+  --breakpoint-phone: 48rem; /* documentation only: media queries cannot read variables */
 }
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --color-bg: #0a0a0a;
-    --color-text: #ededed;
-    --color-text-muted: #a1a1a1;
-    --color-border: rgb(255 255 255 / 0.22);
-    --color-separator: rgb(255 255 255 / 0.12);
-    --color-surface: #161618;
-    --color-surface-2: #1d1d20;
-    --color-surface-3: #26262a;
-    --color-neutral: #2a2a2e;
-    --color-neutral-text: #ededed;
-    --color-field-bg: #161618;
-    --color-accent: #a78bfa;
-    --color-accent-contrast: #14091f;
+    --color-bg: #141413; /* carbon */
+    --color-text: #f2efe8; /* cream */
+    --color-text-muted: #a29e94; /* ash */
+    --color-border: rgb(242 239 232 / 0.22);
+    --color-separator: rgb(242 239 232 / 0.12);
+    --color-hover: rgb(242 239 232 / 0.07);
+    --color-selected: rgb(242 239 232 / 0.11);
+    --color-sidebar: #1b1b1a; /* charcoal */
+    --color-glass: rgb(27 27 26 / 0.84);
+    --color-surface: #1b1b1a;
+    --color-surface-2: #252523;
+    --color-surface-3: #33332f;
+    --color-neutral: #2d2d2a;
+    --color-neutral-text: #f2efe8;
+    --color-field-bg: #232321;
+    --color-accent: #f2efe8;
+    --color-accent-contrast: #141413;
+    --color-success: #9db08f;
+    --color-warning: #cdb877;
+    --color-danger: #e08a80;
+    --shadow-cover: 0 6px 18px rgb(0 0 0 / 0.55);
   }
 }
 
@@ -187,4 +230,10 @@ h1 {
 
 code {
   font-family: var(--font-mono);
+}
+
+ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
 }
