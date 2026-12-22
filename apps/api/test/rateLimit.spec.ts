@@ -9,6 +9,7 @@ import {
   type TestApp,
 } from './support/testApp.js';
 import { testWebOrigin } from './support/testEnv.js';
+import { authRoutes } from './support/authRoutes.js';
 
 const password = 'correct-horse-battery-staple';
 
@@ -30,7 +31,7 @@ async function start(overrides: Record<string, string> = {}): Promise<TestApp> {
 
 function login(app: TestApp, body: object, forwardedFor?: string) {
   let req = request(app.server)
-    .post('/v1/auth/login')
+    .post(authRoutes.login)
     .set('Origin', testWebOrigin);
   if (forwardedFor !== undefined) {
     req = req.set('X-Forwarded-For', forwardedFor);
@@ -78,7 +79,7 @@ describe('login limit (per IP)', () => {
   it('keeps blocking even a correct password while the limit is hit', async () => {
     const app = await start();
     await request(app.server)
-      .post('/v1/auth/register')
+      .post(authRoutes.register)
       .set('Origin', testWebOrigin)
       .send({ displayName: 'R', email: 'real@example.com', password });
     for (let attempt = 0; attempt < rateLimits.login.limit; attempt++) {
@@ -111,7 +112,7 @@ describe('login limit (per IP)', () => {
   it('does not slow down people who never hit the limit', async () => {
     const app = await start();
     await request(app.server)
-      .post('/v1/auth/register')
+      .post(authRoutes.register)
       .set('Origin', testWebOrigin)
       .send({ displayName: 'R', email: 'quick@example.com', password });
     for (let attempt = 0; attempt < 5; attempt++) {
@@ -244,7 +245,7 @@ describe('login limit (per account)', () => {
       attempt++
     ) {
       await request(app.server)
-        .post('/v1/auth/register')
+        .post(authRoutes.register)
         .set('Origin', testWebOrigin)
         .set('X-Forwarded-For', `192.0.2.${attempt}`)
         .send({
@@ -272,7 +273,7 @@ describe('other limits', () => {
     for (let attempt = 1; attempt <= rateLimits.register.limit + 1; attempt++) {
       results.push(
         await request(app.server)
-          .post('/v1/auth/register')
+          .post(authRoutes.register)
           .set('Origin', testWebOrigin)
           .send({
             displayName: 'R',
@@ -293,7 +294,7 @@ describe('other limits', () => {
     for (let attempt = 0; attempt <= rateLimits.refresh.limit; attempt++) {
       results.push(
         await request(app.server)
-          .post('/v1/auth/refresh')
+          .post(authRoutes.refresh)
           .set('Origin', testWebOrigin),
       );
     }
@@ -309,7 +310,7 @@ describe('other limits', () => {
     const app = await start();
     const results = [];
     for (let attempt = 0; attempt <= rateLimits.general.limit; attempt++) {
-      results.push(await request(app.server).get('/v1/me'));
+      results.push(await request(app.server).get(authRoutes.me));
     }
     expect(
       statusesOf(results)
@@ -330,7 +331,7 @@ describe('other limits', () => {
     const app = await start();
     for (let attempt = 0; attempt < rateLimits.login.limit + 5; attempt++) {
       const res = await request(app.server)
-        .post('/v1/auth/login')
+        .post(authRoutes.login)
         .set('Origin', 'https://evil.example')
         .send(wrongLogin);
       expect(res.status).toBe(403);

@@ -11,7 +11,11 @@ import type {
   ApiErrorResponse,
 } from '@souniqo/contracts';
 import type { Request, Response } from 'express';
-import { ApiException, RawBodyException } from './apiException.js';
+import {
+  ApiException,
+  notLoggedInMessage,
+  RawBodyException,
+} from './apiException.js';
 
 interface ErrorShape {
   status: number;
@@ -23,7 +27,7 @@ interface ErrorShape {
 // Generic wording on purpose: never echo internal exception messages to clients.
 const byStatus: Record<number, { code: ApiErrorCode; message: string }> = {
   400: { code: 'VALIDATION_ERROR', message: 'The request is invalid.' },
-  401: { code: 'UNAUTHENTICATED', message: 'You are not logged in.' },
+  401: { code: 'UNAUTHENTICATED', message: notLoggedInMessage },
   403: { code: 'FORBIDDEN', message: 'You are not allowed to do that.' },
   404: { code: 'NOT_FOUND', message: 'Not found.' },
   413: { code: 'PAYLOAD_TOO_LARGE', message: 'The request is too large.' },

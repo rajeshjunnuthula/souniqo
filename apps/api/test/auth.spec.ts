@@ -22,6 +22,7 @@ import {
   type TestApp,
 } from './support/testApp.js';
 import { testWebOrigin } from './support/testEnv.js';
+import { authRoutes, devCookieNames } from './support/authRoutes.js';
 
 const password = 'correct-horse-battery-staple';
 const dayMs = 24 * 60 * 60 * 1000;
@@ -66,7 +67,7 @@ function get(path: string, jar?: CookieJar) {
 
 async function register(email = 'rajesh@example.com', extra: object = {}) {
   const jar = new CookieJar();
-  const res = await post('/v1/auth/register', {
+  const res = await post(authRoutes.register, {
     displayName: 'Rajesh',
     email,
     password,
@@ -78,7 +79,7 @@ async function register(email = 'rajesh@example.com', extra: object = {}) {
 
 async function login(email = 'rajesh@example.com', pw = password) {
   const jar = new CookieJar();
-  const res = await post('/v1/auth/login', { email, password: pw });
+  const res = await post(authRoutes.login, { email, password: pw });
   jar.update(res);
   return { res, jar };
 }
@@ -98,7 +99,10 @@ describe('POST /v1/auth/register', () => {
       displayName: 'Rajesh',
     });
     expect(body.meta.requestId).toBe(res.headers['x-request-id']);
-    expect(jar.names()).toEqual(['souniqo_access', 'souniqo_refresh']);
+    expect(jar.names()).toEqual([
+      devCookieNames.access,
+      devCookieNames.refresh,
+    ]);
     expect(await ctx.prisma.user.count()).toBe(1);
   });
 
@@ -112,7 +116,7 @@ describe('POST /v1/auth/register', () => {
 
   it('sets the access cookie: HttpOnly, SameSite=Lax, whole site, as long as the login lasts', async () => {
     const { res } = await register();
-    const attributes = cookieAttributes(res, 'souniqo_access');
+    const attributes = cookieAttributes(res, devCookieNames.access);
     expect(attributes).toEqual(
       expect.arrayContaining([
         'httponly',
@@ -126,7 +130,7 @@ describe('POST /v1/auth/register', () => {
 
   it('sets the refresh cookie: HttpOnly, SameSite=Strict, auth endpoints only, 30 days', async () => {
     const { res } = await register();
-    const attributes = cookieAttributes(res, 'souniqo_refresh');
+    const attributes = cookieAttributes(res, devCookieNames.refresh);
     expect(attributes).toEqual(
       expect.arrayContaining([
         'httponly',
@@ -143,14 +147,14 @@ describe('POST /v1/auth/register', () => {
     expect(user.passwordHash).toMatch(/^\$argon2id\$v=19\$m=19456,t=2,p=1\$/);
     expect(user.passwordHash).not.toContain(password);
     const session = await ctx.prisma.userSession.findFirstOrThrow();
-    const refreshCookie = defined(jar.get('souniqo_refresh'));
+    const refreshCookie = defined(jar.get(devCookieNames.refresh));
     expect(session.refreshTokenHash).toBe(sha256(refreshCookie));
     expect(session.refreshTokenHash).not.toBe(refreshCookie);
     expect(session.userId).toBe(user.id);
   });
 
   it('gives the session a 30-day expiry and records the browser (cut to 255 characters)', async () => {
-    const res = await post('/v1/auth/register', {
+    const res = await post(authRoutes.register, {
       displayName: 'R',
       email: 'ua@example.com',
       password,
@@ -183,7 +187,7 @@ describe('POST /v1/auth/register', () => {
   it('lets exactly one of several simultaneous sign-ups with the same email win', async () => {
     const results = await Promise.all(
       Array.from({ length: 6 }, () =>
-        post('/v1/auth/register', {
+        post(authRoutes.register, {
           displayName: 'Race',
           email: 'race@example.com',
           password,
@@ -196,7 +200,7 @@ describe('POST /v1/auth/register', () => {
   });
 
   it('answers 400 VALIDATION_ERROR with field names, and never echoes what was typed', async () => {
-    const res = await post('/v1/auth/register', {
+    const res = await post(authRoutes.register, {
       displayName: '',
       email: 'nope',
       password: 'short-pw',
@@ -216,7 +220,7 @@ describe('POST /v1/auth/register', () => {
   it('refuses a 129-character password before hashing it', async () => {
     const passwords = ctx.app.get(PasswordService, { strict: false });
     const spy = vi.spyOn(passwords, 'hash');
-    const res = await post('/v1/auth/register', {
+    const res = await post(authRoutes.register, {
       displayName: 'R',
       email: 'long@example.com',
       password: 'x'.repeat(129),
@@ -238,8 +242,8 @@ describe('POST /v1/auth/register', () => {
   });
 
   it('answers 400 for a missing or malformed body', async () => {
-    expect((await post('/v1/auth/register')).status).toBe(400);
-    const malformed = await post('/v1/auth/register')
+    expect((await post(authRoutes.register)).status).toBe(400);
+    const malformed = await post(authRoutes.register)
       .set('Content-Type', 'application/json')
       .send('{not json');
     expect(malformed.status).toBe(400);
@@ -247,7 +251,7 @@ describe('POST /v1/auth/register', () => {
   });
 
   it('answers 413 for an oversized body', async () => {
-    const res = await post('/v1/auth/register', {
+    const res = await post(authRoutes.register, {
       displayName: 'x'.repeat(200_000),
       email: 'a@b.co',
       password,
@@ -265,7 +269,7 @@ describe('POST /v1/auth/login', () => {
   it('logs in and the new cookies work for GET /v1/me', async () => {
     const { res, jar } = await login();
     expect(res.status).toBe(200);
-    const me = await get('/v1/me', jar);
+    const me = await get(authRoutes.me, jar);
     expect(me.status).toBe(200);
     expect(userResponseSchema.parse(me.body).data.user.email).toBe(
       'rajesh@example.com',
@@ -373,14 +377,14 @@ describe('POST /v1/auth/login', () => {
 
 describe('GET /v1/me and the access token', () => {
   it('needs a session', async () => {
-    const res = await get('/v1/me');
+    const res = await get(authRoutes.me);
     expect(res.status).toBe(401);
     expect(errorOf(res).code).toBe('UNAUTHENTICATED');
   });
 
   it('rejects a made-up cookie', async () => {
     const res = await request(ctx.server)
-      .get('/v1/me')
+      .get(authRoutes.me)
       .set('Cookie', 'souniqo_access=garbage');
     expect(res.status).toBe(401);
     expect(errorOf(res).code).toBe('UNAUTHENTICATED');
@@ -395,8 +399,8 @@ describe('GET /v1/me and the access token', () => {
       sessionId: session.id,
       expiresInSeconds: -5,
     });
-    jar.set('souniqo_access', expired);
-    const res = await get('/v1/me', jar);
+    jar.set(devCookieNames.access, expired);
+    const res = await get(authRoutes.me, jar);
     expect(res.status).toBe(401);
     expect(errorOf(res).code).toBe('ACCESS_TOKEN_EXPIRED');
   });
@@ -405,14 +409,14 @@ describe('GET /v1/me and the access token', () => {
     const { jar } = await register();
     const session = await ctx.prisma.userSession.findFirstOrThrow();
     jar.set(
-      'souniqo_access',
+      devCookieNames.access,
       await forgeAccessToken({
         secret: 'attacker-secret-'.padEnd(48, 'z'),
         userId: session.userId,
         sessionId: session.id,
       }),
     );
-    const res = await get('/v1/me', jar);
+    const res = await get(authRoutes.me, jar);
     expect(res.status).toBe(401);
     expect(errorOf(res).code).toBe('UNAUTHENTICATED');
   });
@@ -421,35 +425,38 @@ describe('GET /v1/me and the access token', () => {
     const { jar } = await register();
     const session = await ctx.prisma.userSession.findFirstOrThrow();
     jar.set(
-      'souniqo_access',
+      devCookieNames.access,
       await forgeAccessToken({
         secret: ctx.env.JWT_ACCESS_SECRET,
         userId: session.userId,
         sessionId: '00000000-0000-7000-8000-000000000000',
       }),
     );
-    expect((await get('/v1/me', jar)).status).toBe(401);
+    expect((await get(authRoutes.me, jar)).status).toBe(401);
   });
 
   it('stops working the moment the user is disabled', async () => {
     const { jar } = await register();
-    expect((await get('/v1/me', jar)).status).toBe(200);
+    expect((await get(authRoutes.me, jar)).status).toBe(200);
     await ctx.prisma.user.updateMany({ data: { status: UserStatus.disabled } });
-    expect((await get('/v1/me', jar)).status).toBe(401);
+    expect((await get(authRoutes.me, jar)).status).toBe(401);
   });
 
   it('does not accept the refresh token in place of the access token', async () => {
     const { jar } = await register();
     const onlyRefresh = new CookieJar();
-    onlyRefresh.set('souniqo_access', defined(jar.get('souniqo_refresh')));
-    expect((await get('/v1/me', onlyRefresh)).status).toBe(401);
+    onlyRefresh.set(
+      devCookieNames.access,
+      defined(jar.get(devCookieNames.refresh)),
+    );
+    expect((await get(authRoutes.me, onlyRefresh)).status).toBe(401);
   });
 
   it('is not sent the refresh cookie by a browser (it is limited to the auth endpoints)', async () => {
     const { jar } = await register();
-    expect(jar.header('/v1/me')).not.toContain('souniqo_refresh');
-    expect(jar.header('/v1/auth/refresh')).toContain('souniqo_refresh');
-    expect(jar.header('/v1/auth/logout')).toContain('souniqo_refresh');
+    expect(jar.header(authRoutes.me)).not.toContain(devCookieNames.refresh);
+    expect(jar.header(authRoutes.refresh)).toContain(devCookieNames.refresh);
+    expect(jar.header(authRoutes.logout)).toContain(devCookieNames.refresh);
   });
 });
 
@@ -457,15 +464,15 @@ describe('POST /v1/auth/refresh', () => {
   it('issues new tokens and retires the old refresh token', async () => {
     const { jar } = await register();
     const before = {
-      access: jar.get('souniqo_access'),
-      refresh: jar.get('souniqo_refresh'),
+      access: jar.get(devCookieNames.access),
+      refresh: jar.get(devCookieNames.refresh),
     };
-    const res = await post('/v1/auth/refresh', undefined, jar);
+    const res = await post(authRoutes.refresh, undefined, jar);
     expect(res.status, JSON.stringify(res.body)).toBe(200);
     jar.update(res);
-    expect(jar.get('souniqo_refresh')).not.toBe(before.refresh);
-    expect(jar.get('souniqo_access')).not.toBe(before.access);
-    expect((await get('/v1/me', jar)).status).toBe(200);
+    expect(jar.get(devCookieNames.refresh)).not.toBe(before.refresh);
+    expect(jar.get(devCookieNames.access)).not.toBe(before.access);
+    expect((await get(authRoutes.me, jar)).status).toBe(200);
     const sessions = await ctx.prisma.userSession.findMany({
       orderBy: { createdAt: 'asc' },
     });
@@ -480,7 +487,7 @@ describe('POST /v1/auth/refresh', () => {
     await ctx.prisma.userSession.updateMany({
       data: { expiresAt: new Date(Date.now() + 2 * dayMs) },
     });
-    jar.update(await post('/v1/auth/refresh', undefined, jar));
+    jar.update(await post(authRoutes.refresh, undefined, jar));
     const newest = await ctx.prisma.userSession.findFirstOrThrow({
       where: { rotatedAt: null },
     });
@@ -493,13 +500,13 @@ describe('POST /v1/auth/refresh', () => {
     const { jar } = await register();
     const stale = new CookieJar();
     stale.set(
-      'souniqo_refresh',
-      defined(jar.get('souniqo_refresh')),
+      devCookieNames.refresh,
+      defined(jar.get(devCookieNames.refresh)),
       '/v1/auth',
     );
-    jar.update(await post('/v1/auth/refresh', undefined, jar));
+    jar.update(await post(authRoutes.refresh, undefined, jar));
 
-    const replay = await post('/v1/auth/refresh', undefined, stale);
+    const replay = await post(authRoutes.refresh, undefined, stale);
     expect(replay.status).toBe(409);
     expect(errorOf(replay).code).toBe('REFRESH_RETRY');
     // Nothing was revoked: the legitimate, newest token still works.
@@ -508,26 +515,26 @@ describe('POST /v1/auth/refresh', () => {
         where: { revokedAt: { not: null } },
       }),
     ).toBe(0);
-    expect((await post('/v1/auth/refresh', undefined, jar)).status).toBe(200);
+    expect((await post(authRoutes.refresh, undefined, jar)).status).toBe(200);
   });
 
   it('treats a replayed old token as theft and ends the whole login', async () => {
     const { jar } = await register();
     const stolen = new CookieJar();
     stolen.set(
-      'souniqo_refresh',
-      defined(jar.get('souniqo_refresh')),
+      devCookieNames.refresh,
+      defined(jar.get(devCookieNames.refresh)),
       '/v1/auth',
     );
-    jar.update(await post('/v1/auth/refresh', undefined, jar));
-    const accessBeforeTheft = defined(jar.get('souniqo_access'));
+    jar.update(await post(authRoutes.refresh, undefined, jar));
+    const accessBeforeTheft = defined(jar.get(devCookieNames.access));
     // Let the grace period pass.
     await ctx.prisma.userSession.updateMany({
       where: { rotatedAt: { not: null } },
       data: { rotatedAt: new Date(Date.now() - 60_000) },
     });
 
-    const attack = await post('/v1/auth/refresh', undefined, stolen);
+    const attack = await post(authRoutes.refresh, undefined, stolen);
     expect(attack.status).toBe(401);
     expect(errorOf(attack).code).toBe('SESSION_REVOKED');
 
@@ -535,16 +542,16 @@ describe('POST /v1/auth/refresh', () => {
     expect(rows.length).toBeGreaterThan(0);
     expect(rows.every((row) => row.revokedAt !== null)).toBe(true);
     // The victim's newest refresh token is dead too, and so is their access token.
-    expect((await post('/v1/auth/refresh', undefined, jar)).status).toBe(401);
+    expect((await post(authRoutes.refresh, undefined, jar)).status).toBe(401);
     const stillHoldingAccess = new CookieJar();
-    stillHoldingAccess.set('souniqo_access', accessBeforeTheft);
-    expect((await get('/v1/me', stillHoldingAccess)).status).toBe(401);
+    stillHoldingAccess.set(devCookieNames.access, accessBeforeTheft);
+    expect((await get(authRoutes.me, stillHoldingAccess)).status).toBe(401);
   });
 
   it('lets exactly one of several simultaneous refreshes through (two tabs, or an attacker racing)', async () => {
     const { jar } = await register();
     const results = await Promise.all(
-      Array.from({ length: 6 }, () => post('/v1/auth/refresh', undefined, jar)),
+      Array.from({ length: 6 }, () => post(authRoutes.refresh, undefined, jar)),
     );
     expect(results.map((res) => res.status).sort((a, b) => a - b)).toEqual([
       200, 409, 409, 409, 409, 409,
@@ -558,25 +565,25 @@ describe('POST /v1/auth/refresh', () => {
   it('does not clear the cookies on a "retry" answer (another tab just set fresh ones)', async () => {
     const { jar } = await register();
     const results = await Promise.all(
-      Array.from({ length: 3 }, () => post('/v1/auth/refresh', undefined, jar)),
+      Array.from({ length: 3 }, () => post(authRoutes.refresh, undefined, jar)),
     );
     const loser = defined(results.find((res) => res.status === 409));
     expect(loser.headers['set-cookie']).toBeUndefined();
   });
 
   it('refuses without a refresh cookie', async () => {
-    const res = await post('/v1/auth/refresh');
+    const res = await post(authRoutes.refresh);
     expect(res.status).toBe(401);
     expect(errorOf(res).code).toBe('UNAUTHENTICATED');
   });
 
   it('refuses a token it has never issued, and clears the cookies', async () => {
     const jar = new CookieJar();
-    jar.set('souniqo_refresh', 'x'.repeat(43), '/v1/auth');
-    const res = await post('/v1/auth/refresh', undefined, jar);
+    jar.set(devCookieNames.refresh, 'x'.repeat(43), '/v1/auth');
+    const res = await post(authRoutes.refresh, undefined, jar);
     expect(res.status).toBe(401);
     jar.update(res);
-    expect(jar.get('souniqo_refresh')).toBeUndefined();
+    expect(jar.get(devCookieNames.refresh)).toBeUndefined();
   });
 
   it('refuses an expired session', async () => {
@@ -584,7 +591,7 @@ describe('POST /v1/auth/refresh', () => {
     await ctx.prisma.userSession.updateMany({
       data: { expiresAt: new Date(Date.now() - 1000) },
     });
-    const res = await post('/v1/auth/refresh', undefined, jar);
+    const res = await post(authRoutes.refresh, undefined, jar);
     expect(res.status).toBe(401);
     expect(await ctx.prisma.userSession.count()).toBe(1); // nothing new was issued
   });
@@ -592,7 +599,7 @@ describe('POST /v1/auth/refresh', () => {
   it('refuses a disabled user and ends their login', async () => {
     const { jar } = await register();
     await ctx.prisma.user.updateMany({ data: { status: UserStatus.disabled } });
-    const res = await post('/v1/auth/refresh', undefined, jar);
+    const res = await post(authRoutes.refresh, undefined, jar);
     expect(res.status).toBe(403);
     expect(errorOf(res).code).toBe('ACCOUNT_DISABLED');
     expect(
@@ -605,54 +612,56 @@ describe('POST /v1/auth/refresh', () => {
     const { jar: phone } = await login();
     const stolen = new CookieJar();
     stolen.set(
-      'souniqo_refresh',
-      defined(laptop.get('souniqo_refresh')),
+      devCookieNames.refresh,
+      defined(laptop.get(devCookieNames.refresh)),
       '/v1/auth',
     );
-    laptop.update(await post('/v1/auth/refresh', undefined, laptop));
+    laptop.update(await post(authRoutes.refresh, undefined, laptop));
     await ctx.prisma.userSession.updateMany({
       where: { rotatedAt: { not: null } },
       data: { rotatedAt: new Date(Date.now() - 60_000) },
     });
-    expect((await post('/v1/auth/refresh', undefined, stolen)).status).toBe(
+    expect((await post(authRoutes.refresh, undefined, stolen)).status).toBe(
       401,
     ); // laptop login ended
-    expect((await post('/v1/auth/refresh', undefined, phone)).status).toBe(200); // phone login untouched
+    expect((await post(authRoutes.refresh, undefined, phone)).status).toBe(200); // phone login untouched
   });
 });
 
 describe('POST /v1/auth/logout', () => {
   it('ends the login at once: no content, cookies cleared, tokens dead', async () => {
     const { jar } = await register();
-    const accessCookie = defined(jar.get('souniqo_access'));
-    const refreshCookie = defined(jar.get('souniqo_refresh'));
-    const res = await post('/v1/auth/logout', undefined, jar);
+    const accessCookie = defined(jar.get(devCookieNames.access));
+    const refreshCookie = defined(jar.get(devCookieNames.refresh));
+    const res = await post(authRoutes.logout, undefined, jar);
     expect(res.status).toBe(204);
     expect(res.text).toBe('');
     jar.update(res);
     expect(jar.names()).toEqual([]);
-    expect(cookieAttributes(res, 'souniqo_refresh')).toContain('path=/v1/auth');
+    expect(cookieAttributes(res, devCookieNames.refresh)).toContain(
+      'path=/v1/auth',
+    );
     expect(
       (await ctx.prisma.userSession.findFirstOrThrow()).revokedAt,
     ).not.toBeNull();
 
     // Even a copy of the old cookies is useless now.
     const copy = new CookieJar();
-    copy.set('souniqo_access', accessCookie);
-    copy.set('souniqo_refresh', refreshCookie, '/v1/auth');
-    expect((await get('/v1/me', copy)).status).toBe(401);
-    expect((await post('/v1/auth/refresh', undefined, copy)).status).toBe(401);
+    copy.set(devCookieNames.access, accessCookie);
+    copy.set(devCookieNames.refresh, refreshCookie, '/v1/auth');
+    expect((await get(authRoutes.me, copy)).status).toBe(401);
+    expect((await post(authRoutes.refresh, undefined, copy)).status).toBe(401);
   });
 
   it('succeeds even when nobody is logged in', async () => {
-    expect((await post('/v1/auth/logout')).status).toBe(204);
+    expect((await post(authRoutes.logout)).status).toBe(204);
   });
 
   it("ends only this login, not the same user's other devices", async () => {
     const { jar: laptop } = await register();
     const { jar: phone } = await login();
-    await post('/v1/auth/logout', undefined, laptop);
-    expect((await get('/v1/me', phone)).status).toBe(200);
+    await post(authRoutes.logout, undefined, laptop);
+    expect((await get(authRoutes.me, phone)).status).toBe(200);
   });
 });
 
@@ -665,7 +674,7 @@ describe('cross-site request protection', () => {
   ])('refuses a login POST with %s', async (_label, origin) => {
     await register();
     const res = await post(
-      '/v1/auth/login',
+      authRoutes.login,
       { email: 'rajesh@example.com', password },
       undefined,
       origin,
@@ -678,11 +687,11 @@ describe('cross-site request protection', () => {
   it('refuses a logout and a refresh sent from another site, even with valid cookies', async () => {
     const { jar } = await register();
     expect(
-      (await post('/v1/auth/logout', undefined, jar, 'https://evil.example'))
+      (await post(authRoutes.logout, undefined, jar, 'https://evil.example'))
         .status,
     ).toBe(403);
     expect(
-      (await post('/v1/auth/refresh', undefined, jar, 'https://evil.example'))
+      (await post(authRoutes.refresh, undefined, jar, 'https://evil.example'))
         .status,
     ).toBe(403);
     expect(
@@ -694,7 +703,7 @@ describe('cross-site request protection', () => {
 
   it('does not require an Origin for reading', async () => {
     const { jar } = await register();
-    expect((await get('/v1/me', jar)).status).toBe(200);
+    expect((await get(authRoutes.me, jar)).status).toBe(200);
   });
 });
 
@@ -710,7 +719,7 @@ describe('responses in general', () => {
   });
 
   it('is default-deny: an existing route without a session is 401, not open', async () => {
-    const res = await get('/v1/me');
+    const res = await get(authRoutes.me);
     expect(res.status).toBe(401);
     expect(errorOf(res).requestId).toBe(res.headers['x-request-id']);
   });
@@ -749,7 +758,7 @@ describe('in production', () => {
     try {
       await resetAuthTables(production.prisma);
       const res = await request(production.server)
-        .post('/v1/auth/register')
+        .post(authRoutes.register)
         .set('Origin', testWebOrigin)
         .send({ displayName: 'Prod', email: 'prod@example.com', password });
       expect(res.status, JSON.stringify(res.body)).toBe(201);

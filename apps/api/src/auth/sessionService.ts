@@ -7,7 +7,7 @@ import {
   type PrismaClient,
   type User,
 } from '@souniqo/database';
-import { ApiException } from '../common/apiException.js';
+import { ApiException, notLoggedIn } from '../common/apiException.js';
 import type { Env } from '../env.js';
 import { envToken, prismaToken } from '../infra/tokens.js';
 import { generateRefreshToken, hashRefreshToken } from './refreshTokens.js';
@@ -66,7 +66,7 @@ export class SessionService {
       include: { user: true },
     });
     if (!existing) {
-      throw new ApiException(401, 'UNAUTHENTICATED', 'You are not logged in.');
+      throw notLoggedIn();
     }
     const now = new Date();
     if (existing.revokedAt) {

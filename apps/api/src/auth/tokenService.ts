@@ -1,6 +1,6 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { errors, jwtVerify, SignJWT } from 'jose';
-import { ApiException } from '../common/apiException.js';
+import { ApiException, notLoggedIn } from '../common/apiException.js';
 import type { Env } from '../env.js';
 import { envToken } from '../infra/tokens.js';
 
@@ -59,7 +59,7 @@ export class TokenService {
           'Your session needs to be refreshed.',
         );
       }
-      throw new ApiException(401, 'UNAUTHENTICATED', 'You are not logged in.');
+      throw notLoggedIn();
     }
   }
 }

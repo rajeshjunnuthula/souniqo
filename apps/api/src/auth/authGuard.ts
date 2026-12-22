@@ -6,7 +6,7 @@ import {
 } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import type { Request } from 'express';
-import { ApiException } from '../common/apiException.js';
+import { notLoggedIn } from '../common/apiException.js';
 import { isPublicKey } from '../common/decorators.js';
 import type { Env } from '../env.js';
 import { envToken } from '../infra/tokens.js';
@@ -39,7 +39,7 @@ export class AuthGuard implements CanActivate {
     const req = context.switchToHttp().getRequest<Request>();
     const token: unknown = req.cookies?.[cookieNames(this.env).access];
     if (typeof token !== 'string' || token === '') {
-      throw new ApiException(401, 'UNAUTHENTICATED', 'You are not logged in.');
+      throw notLoggedIn();
     }
     const claims = await this.tokens.verifyAccessToken(token);
     const user = await this.sessions.findActiveUser(
@@ -47,7 +47,7 @@ export class AuthGuard implements CanActivate {
       claims.userId,
     );
     if (!user) {
-      throw new ApiException(401, 'UNAUTHENTICATED', 'You are not logged in.');
+      throw notLoggedIn();
     }
     req.auth = { userId: claims.userId, sessionId: claims.sessionId, user };
     return true;

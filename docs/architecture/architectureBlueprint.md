@@ -800,6 +800,29 @@ Do not generate embeddings from copyrighted audio unless the application has exp
 
 ---
 
+### 12.1 Authentication as built (slice 2b)
+
+What the code does today, verified in real Chrome through the `/api` proxy (ADR-018).
+
+| Piece | Behaviour |
+|---|---|
+| Password | Argon2id, 19 MiB, 2 passes, 1 thread. About 118 ms per login in a 0.25 CPU container. At most 2 hashes run at once. |
+| Access token | HS256 JWT, 15 minutes, claims `sub` and `sid`. Cookie `souniqo_access`: HttpOnly, SameSite=Lax, Path `/`. |
+| Refresh token | 256-bit random opaque value; only its SHA-256 is stored in `userSessions`. Cookie `souniqo_refresh`: HttpOnly, SameSite=Strict, Path `/api/v1/auth`, so only the auth endpoints ever receive it. |
+| Cookie lifetime | **Both cookies last as long as the login (30 days).** The access cookie must outlive the token inside it: if the browser deleted it at expiry, the server would see "not logged in" instead of "expired" and the page could not renew quietly. Found by the browser run. |
+| Production names | `__Host-souniqo_access` and `__Secure-souniqo_refresh`, plus `Secure`. |
+| Rotation | Each refresh issues a new token in the same `familyId`. Replaying an old token after a 10 second grace revokes the whole family (theft detection). A replay inside the grace returns 409 `REFRESH_RETRY` (two tabs refreshing together). Concurrent refreshes have a single winner. |
+| Every request | `AuthGuard` checks the session row, so logout and revocation take effect at once. Default-deny with `@Public()` on the few open routes. |
+| CSRF | `OriginGuard`: any non-GET request must carry an `Origin` equal to `WEB_ORIGIN`. Together with SameSite this replaces a CSRF token. |
+| Rate limits (in memory) | Per IP: login 10/min, register 5/10 min, refresh 30/min, everything else 120/min. Per account (hashed email): 10 per 15 min. `Retry-After` is sent. `TRUST_PROXY_HOPS` decides whether `X-Forwarded-For` is trusted (0 = never). Production refuses to start with limits off. |
+| Responses | `{ data, meta: { requestId } }`; errors `{ error: { code, message, requestId, details? } }`. The user object is an allow-list: `id`, `email`, `displayName`. |
+| Web client | One API client: single-flight session renewal on `ACCESS_TOKEN_EXPIRED`, one retry on `REFRESH_RETRY`, no loops, every answer validated with the shared Zod schemas. The renewal answer must be read to the end or its connection stays open. |
+| Refresh secret | There is no `JWT_REFRESH_SECRET`: refresh tokens are opaque and looked up by hash, so only `JWT_ACCESS_SECRET` exists. |
+
+The in-memory rate limiter is per process. It is correct while the API runs as one process (the e2-micro plan); moving to several instances needs a Redis-backed store.
+
+---
+
 ## 13. Reliability and degradation behavior
 
 | Failure | Required behavior |
@@ -898,8 +921,9 @@ Use separate values for `development`, `preview/staging` and `production`:
 - `DIRECT_URL` — direct URL for migration tooling if needed.
 - `REDIS_URL` — Upstash or local Redis.
 - `RUN_WORKER` — `true` to load the BullMQ processors inside the API process; `false` when a separate worker process is used.
-- `JWT_ACCESS_SECRET` — server-only access token secret.
-- `JWT_REFRESH_SECRET` — server-only refresh/session secret as required by implementation.
+- `JWT_ACCESS_SECRET` — server-only access token secret (at least 32 characters; the app rejects the placeholder).
+- `JWT_ACCESS_SECRET` is the only token secret: refresh tokens are opaque random values stored as hashes (see 12.1).
+- `API_URL` — web server only: where `/api/*` is forwarded. `WEB_ORIGIN` — the exact website origin the API accepts. `TRUST_PROXY_HOPS`, `RATE_LIMIT_ENABLED` — see 12.1.
 - `AUDIUS_API_KEY` — only in the location permitted by provider docs; centralize provider access.
 - `AUDIUS_BEARER_TOKEN` — server-only if the integration actually requires it.
 - `GEMINI_API_KEY` — server-only.
@@ -1158,6 +1182,7 @@ Create one short ADR per decision, recording context, options, decision, trade-o
 | ADR-015 | Database naming: tables and columns are camelCase (`userSessions.refreshTokenHash`), not snake_case; quote names in raw SQL. Decided 2026-12-18. | Accepted |
 | ADR-016 | Web UI library: HeroUI v3, adopted after a time-boxed trial on 2026-12-18 (builds on Next 16, tokens bridged, ~100-line login form with no utility classes). Costs accepted: Tailwind v4 as a build dependency, a ~30-line token bridge, selective CSS imports (85 KB instead of 477 KB), `role="alert"` added by hand. Fallback if it hurts: React Aria Components with our own CSS. | Accepted |
 | ADR-017 | Strict TypeScript standard: maximal compiler flags plus type-aware lint rules (no `any`, `!`, `as` in source; braces; explicit boolean checks), enforced in CI with `--deny-warnings`. Decided 2026-12-22. | Accepted |
+| ADR-018 | Auth as built: Argon2id; 15-minute access JWT plus rotating opaque refresh token in HttpOnly cookies; both cookies live for the login lifetime so an expired access token is distinguishable from no login; Origin check instead of a CSRF token; in-memory rate limits (single API process). Details in 12.1. |
 
 ---
 
@@ -1202,7 +1227,7 @@ Create one short ADR per decision, recording context, options, decision, trade-o
 ### Deployment and measurement
 - [ ] Web deployment uses `apps/web` from the monorepo.
 - [ ] API (with worker) deploys as a supervised process on the VM, with HTTPS and a budget alert in place.
-- [ ] The cookie/origin approach (ADR-014) is implemented and tested in real browsers.
+- [x] The cookie/origin approach (ADR-014) is implemented and tested in real browsers (2026-12-22, Chrome via the Next.js proxy).
 - [ ] No secrets are committed or bundled into the web app.
 - [ ] Free-tier limitations and any cost risks are documented.
 - [ ] Load tests report actual p50/p95/p99 and error rates, with the test location noted.

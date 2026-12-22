@@ -16,7 +16,7 @@ import {
 } from '@souniqo/contracts';
 import type { Request, Response } from 'express';
 import { Throttle } from '@nestjs/throttler';
-import { ApiException } from '../common/apiException.js';
+import { ApiException, notLoggedIn } from '../common/apiException.js';
 import { Public } from '../common/decorators.js';
 import { ZodValidationPipe } from '../common/zodValidationPipe.js';
 import { rateLimits } from '../rateLimit/rateLimits.js';
@@ -28,7 +28,7 @@ import {
   setAuthCookies,
 } from './authCookies.js';
 import { AuthService } from './authService.js';
-import type { RequestContext } from './authTypes.js';
+import type { AuthResult, RequestContext } from './authTypes.js';
 
 @Controller('v1/auth')
 export class AuthController {
@@ -46,9 +46,10 @@ export class AuthController {
     @Req() req: Request,
     @Res({ passthrough: true }) res: Response,
   ): Promise<{ user: PublicUser }> {
-    const result = await this.auth.register(body, this.contextOf(req));
-    setAuthCookies(res, this.env, result);
-    return { user: result.user };
+    return this.startSession(
+      res,
+      await this.auth.register(body, this.contextOf(req)),
+    );
   }
 
   @Public()
@@ -60,9 +61,10 @@ export class AuthController {
     @Req() req: Request,
     @Res({ passthrough: true }) res: Response,
   ): Promise<{ user: PublicUser }> {
-    const result = await this.auth.login(body, this.contextOf(req));
-    setAuthCookies(res, this.env, result);
-    return { user: result.user };
+    return this.startSession(
+      res,
+      await this.auth.login(body, this.contextOf(req)),
+    );
   }
 
   @Public()
@@ -75,12 +77,13 @@ export class AuthController {
   ): Promise<{ user: PublicUser }> {
     const token = this.refreshTokenOf(req);
     if (token === undefined) {
-      throw new ApiException(401, 'UNAUTHENTICATED', 'You are not logged in.');
+      throw notLoggedIn();
     }
     try {
-      const result = await this.auth.refresh(token, this.contextOf(req));
-      setAuthCookies(res, this.env, result);
-      return { user: result.user };
+      return this.startSession(
+        res,
+        await this.auth.refresh(token, this.contextOf(req)),
+      );
     } catch (error) {
       // A dead session: stop the browser from sending the dead token again.
       // (REFRESH_RETRY is a 409 and keeps the cookies: another tab just refreshed them.)
@@ -100,6 +103,15 @@ export class AuthController {
   ): Promise<void> {
     await this.auth.logout(this.refreshTokenOf(req));
     clearAuthCookies(res, this.env);
+  }
+
+  /** Puts the new tokens in cookies and answers with the public user only. */
+  private startSession(
+    res: Response,
+    result: AuthResult,
+  ): { user: PublicUser } {
+    setAuthCookies(res, this.env, result);
+    return { user: result.user };
   }
 
   private refreshTokenOf(req: Request): string | undefined {

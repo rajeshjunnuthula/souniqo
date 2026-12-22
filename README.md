@@ -43,6 +43,16 @@ Health checks: <http://localhost:4000/health/live> and <http://localhost:4000/he
 | `pnpm format` / `pnpm format:check`           | Prettier                              |
 | `pnpm infra:up` / `infra:down` / `infra:logs` | Local Postgres + Redis                |
 
+## Accounts and login
+
+Open <http://localhost:3000/register> to create an account, then log in at `/login`. The home page shows who is signed in.
+
+- **How it works:** passwords use Argon2id. Login sets two HttpOnly cookies (a 15-minute access token and a rotating refresh token); page JavaScript cannot read either. The web app renews the access token quietly when it expires. Full design: blueprint section 12.1.
+- **Why `/api/...`:** the browser only talks to the website's own address. Next.js forwards `/api/*` to the API (`API_URL`, default `http://127.0.0.1:4000`), which keeps the cookies first-party. After changing `API_URL`, restart `pnpm dev`.
+- **Required in `.env`:** `JWT_ACCESS_SECRET`, at least 32 random characters. The placeholder from `.env.example` is rejected on purpose. Generate one with `openssl rand -hex 32`. Never commit `.env` and never print the secret.
+- **Rate limits** apply to login, register and refresh (for example 10 logins a minute per IP). If you lock yourself out while testing, wait a minute.
+- **Tests:** `pnpm test:e2e` runs the auth flows against a real Postgres (`souniqotest`). The browser-level behaviour (cookies, silent renewal, redirects) was verified by hand in Chrome, not by an automated browser suite.
+
 ## Database
 
 Prisma 7 with PostgreSQL. The schema is `packages/database/prisma/schema.prisma`; migrations live in `packages/database/prisma/migrations` and are committed. The generated client (`src/generated`) is not committed: `pnpm db:generate` creates it.
