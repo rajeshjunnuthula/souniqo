@@ -52,8 +52,12 @@ describe('naming and column types (ADR-015)', () => {
        ORDER BY table_name`,
     );
     expect(rows.map((row) => row.tableName)).toEqual([
+      'playlistTracks',
+      'playlists',
       'tracks',
       'userSessions',
+      'userTrackLikes',
+      'userTrackPlays',
       'users',
     ]);
   });

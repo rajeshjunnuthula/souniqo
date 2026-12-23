@@ -15,6 +15,9 @@ export const rateLimits = {
   catalogTrending: { limit: 30, ttl: minuteMs },
   catalogTrack: { limit: 60, ttl: minuteMs },
   catalogStream: { limit: 60, ttl: minuteMs },
+  /** Library writes (per IP): tighter than the general limit of 120, still far above what a person does by hand. */
+  likesWrite: { limit: 60, ttl: minuteMs },
+  historyWrite: { limit: 200, ttl: minuteMs },
   /**
    * Per logged-in user, whatever the IP. Every distinct search is kept in Redis for a few hours,
    * so a script making endless unique searches could fill it. Far above what a person does.
