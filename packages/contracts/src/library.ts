@@ -131,10 +131,12 @@ export type RecordPlayRequest = z.infer<typeof recordPlayRequestSchema>;
 // ---- addresses
 
 export const playlistIdParamSchema = z.object({ playlistId: z.uuid() });
+export type PlaylistIdParam = z.infer<typeof playlistIdParamSchema>;
 export const playlistTrackParamsSchema = z.object({
   playlistId: z.uuid(),
   trackId: z.uuid(),
 });
+export type PlaylistTrackParams = z.infer<typeof playlistTrackParamsSchema>;
 export const likedTrackParamSchema = z.object({ trackId: z.uuid() });
 export type LikedTrackParam = z.infer<typeof likedTrackParamSchema>;
 
