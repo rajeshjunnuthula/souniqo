@@ -482,30 +482,19 @@ describe('indexes the library queries rely on', () => {
     ]);
   });
 
-  it('can read a playlist in order straight from the (playlistId, position) index, with no sorting step', async () => {
-    const ownerId = await makeUser();
-    const ids = await makeTracks(5);
-    const playlistId = await makePlaylist(ownerId);
-    for (const [index, trackId] of ids.entries()) {
-      await pool.query(insertEntry, [playlistId, trackId, index]);
-    }
-    // On five rows Postgres would rightly prefer a plain scan, so switch plain scans off for this
-    // one query to prove the index is able to serve it.
-    const client = await pool.connect();
-    try {
-      await client.query('BEGIN');
-      await client.query('SET LOCAL enable_seqscan = off');
-      await client.query('SET LOCAL enable_bitmapscan = off');
-      const { rows } = await client.query<{ 'QUERY PLAN': string }>(
-        `EXPLAIN SELECT "trackId" FROM "playlistTracks" WHERE "playlistId" = $1 ORDER BY "position"`,
-        [playlistId],
-      );
-      const plan = rows.map((row) => row['QUERY PLAN']).join('\n');
-      expect(plan).toContain('playlistTracks_playlistId_position_key');
-      expect(plan).not.toMatch(/\bSort\b/);
-    } finally {
-      await client.query('ROLLBACK');
-      client.release();
-    }
+  it('keeps a playlist’s songs in an index on (playlistId, position), in that order, so reading in order needs no sorting', async () => {
+    const { rows } = await pool.query<{ columns: string[]; method: string }>(
+      `SELECT array_agg(a.attname::text ORDER BY k.ord) AS columns, am.amname AS method
+       FROM pg_constraint c
+       JOIN pg_class i ON i.oid = c.conindid
+       JOIN pg_am am ON am.oid = i.relam
+       JOIN LATERAL unnest(c.conkey) WITH ORDINALITY AS k(attnum, ord) ON true
+       JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = k.attnum
+       WHERE c.conname = 'playlistTracks_playlistId_position_key'
+       GROUP BY am.amname`,
+    );
+    expect(rows).toEqual([
+      { columns: ['playlistId', 'position'], method: 'btree' },
+    ]);
   });
 });

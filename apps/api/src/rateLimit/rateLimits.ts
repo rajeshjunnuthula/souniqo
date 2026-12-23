@@ -18,6 +18,8 @@ export const rateLimits = {
   /** Library writes (per IP): tighter than the general limit of 120, still far above what a person does by hand. */
   likesWrite: { limit: 60, ttl: minuteMs },
   historyWrite: { limit: 200, ttl: minuteMs },
+  /** Creating, renaming, deleting and changing the songs of a playlist (per IP). */
+  playlistsWrite: { limit: 60, ttl: minuteMs },
   /**
    * Per logged-in user, whatever the IP. Every distinct search is kept in Redis for a few hours,
    * so a script making endless unique searches could fill it. Far above what a person does.
