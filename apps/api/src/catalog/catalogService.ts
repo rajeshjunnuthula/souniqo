@@ -8,6 +8,7 @@ import type {
 } from '@souniqo/contracts';
 import { ApiException } from '../common/apiException.js';
 import type { LogSink } from '../common/logSink.js';
+import { withStorage } from '../common/storage.js';
 import type {
   MusicProvider,
   ProviderTrackPage,
@@ -20,8 +21,6 @@ import type { CatalogSettings } from './catalogSettings.js';
 import {
   invalidCursor,
   invalidSearchText,
-  isDatabaseUnreachable,
-  storageUnavailable,
   trackNotFound,
   trackUnavailable,
   upstreamUnavailable,
@@ -247,12 +246,8 @@ export class CatalogService {
   }
 
   /** Turns a database that cannot be reached into our own 503. */
-  private async storage<Value>(work: () => Promise<Value>): Promise<Value> {
-    try {
-      return await work();
-    } catch (error) {
-      throw isDatabaseUnreachable(error) ? storageUnavailable() : error;
-    }
+  private storage<Value>(work: () => Promise<Value>): Promise<Value> {
+    return withStorage(work);
   }
 
   private asApiError(error: unknown): unknown {

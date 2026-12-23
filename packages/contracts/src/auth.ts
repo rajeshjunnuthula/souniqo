@@ -70,6 +70,7 @@ export const apiErrorCodeSchema = z.enum([
   'SERVICE_UNAVAILABLE',
   'UPSTREAM_UNAVAILABLE',
   'TRACK_UNAVAILABLE',
+  'LIMIT_REACHED',
   'INTERNAL_ERROR',
 ]);
 export type ApiErrorCode = z.infer<typeof apiErrorCodeSchema>;

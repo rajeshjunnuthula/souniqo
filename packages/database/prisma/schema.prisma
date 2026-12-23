@@ -35,7 +35,10 @@ model User {
   createdAt       DateTime   @default(now()) @db.Timestamptz(6)
   updatedAt       DateTime   @updatedAt @db.Timestamptz(6)
 
-  sessions UserSession[]
+  sessions  UserSession[]
+  playlists Playlist[]
+  likes     UserTrackLike[]
+  plays     UserTrackPlay[]
 
   @@map("users")
 }
@@ -78,6 +81,75 @@ model Track {
   metadataUpdatedAt DateTime      @db.Timestamptz(6)
   createdAt         DateTime      @default(now()) @db.Timestamptz(6)
 
+  playlistEntries PlaylistTrack[]
+  likes           UserTrackLike[]
+  plays           UserTrackPlay[]
+
   @@unique([provider, providerTrackId])
   @@map("tracks")
+}
+
+// A private playlist. Only its owner can see or change it. Name rules (1 to 100 characters, trimmed)
+// are enforced by a CHECK in the migration. Deleting the owner deletes the playlist.
+model Playlist {
+  id        String   @id @default(uuid(7)) @db.Uuid
+  ownerId   String   @db.Uuid
+  name      String
+  createdAt DateTime @default(now()) @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @db.Timestamptz(6)
+
+  owner  User            @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  tracks PlaylistTrack[]
+
+  @@index([ownerId, updatedAt(sort: Desc)])
+  @@map("playlists")
+}
+
+// One song in a playlist, once. `position` runs 0, 1, 2, ... with no gaps. The unique rule on
+// (playlistId, position) is DEFERRABLE (checked when the transaction ends), so one statement can
+// renumber several rows; Prisma cannot express that, so it lives in the migration's SQL.
+model PlaylistTrack {
+  playlistId String   @db.Uuid
+  trackId    String   @db.Uuid
+  position   Int
+  createdAt  DateTime @default(now()) @db.Timestamptz(6)
+
+  playlist Playlist @relation(fields: [playlistId], references: [id], onDelete: Cascade)
+  track    Track    @relation(fields: [trackId], references: [id], onDelete: Restrict)
+
+  @@id([playlistId, trackId])
+  @@map("playlistTracks")
+}
+
+// A liked song ("Liked Songs"). The primary key makes a double like impossible.
+model UserTrackLike {
+  userId    String   @db.Uuid
+  trackId   String   @db.Uuid
+  // Milliseconds, not microseconds: lists are paged by this time, and a JavaScript Date only holds
+  // milliseconds, so a finer column could make a page cursor skip rows.
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+
+  user  User  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  track Track @relation(fields: [trackId], references: [id], onDelete: Restrict)
+
+  @@id([userId, trackId])
+  @@index([userId, createdAt(sort: Desc), trackId(sort: Desc)])
+  @@map("userTrackLikes")
+}
+
+// "Recently played": one row per user and song, updated in place each time it starts playing.
+// The full log of every play belongs to Phase 4 (playback events).
+model UserTrackPlay {
+  userId       String   @db.Uuid
+  trackId      String   @db.Uuid
+  // Milliseconds for the same reason as userTrackLikes.createdAt.
+  lastPlayedAt DateTime @db.Timestamptz(3)
+  playCount    Int      @default(1)
+
+  user  User  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  track Track @relation(fields: [trackId], references: [id], onDelete: Restrict)
+
+  @@id([userId, trackId])
+  @@index([userId, lastPlayedAt(sort: Desc), trackId(sort: Desc)])
+  @@map("userTrackPlays")
 }

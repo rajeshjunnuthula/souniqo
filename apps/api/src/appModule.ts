@@ -14,6 +14,7 @@ import type { Env } from './env.js';
 import { AppThrottlerGuard } from './rateLimit/appThrottlerGuard.js';
 import { rateLimitModule } from './rateLimit/rateLimitModule.js';
 import { HealthModule } from './health/healthModule.js';
+import { LibraryModule } from './library/libraryModule.js';
 import { InfraModule } from './infra/infraModule.js';
 
 @Module({})
@@ -27,6 +28,7 @@ export class AppModule {
         HealthModule,
         AuthModule,
         CatalogModule,
+        LibraryModule,
       ],
       providers: [
         { provide: appFilter, useClass: ApiExceptionFilter },
