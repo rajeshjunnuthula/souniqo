@@ -49,6 +49,12 @@ export interface PlayerDeps {
   /** Milliseconds since 1970. */
   now: () => number;
   settings?: PlayerSettings;
+  /**
+   * Called once each time a song really starts playing: when it was chosen or came next, not when it
+   * resumes, recovers from an audio error or restarts on a new play link. Must not throw (if it does,
+   * the music carries on).
+   */
+  onTrackStarted?: (track: Track) => void;
 }
 
 /** What the page shows. A new object every time something that is shown changes. */
@@ -145,9 +151,13 @@ export class PlayerController {
   /** A replacement link was fetched after an audio error and has not played yet. */
   private recovering = false;
   private consecutiveSkips = 0;
+  /** A song was started on purpose and has not yet been reported as playing. */
+  private pendingReport = false;
+  private readonly onTrackStarted: ((track: Track) => void) | undefined;
 
   private readonly handlers: Record<AudioEventName, () => void> = {
     playing: () => {
+      this.reportStart();
       this.recovering = false;
       this.consecutiveSkips = 0;
       this.update({ status: 'playing', message: undefined });
@@ -188,6 +198,7 @@ export class PlayerController {
     this.fetchLink = deps.fetchLink;
     this.now = deps.now;
     this.settings = deps.settings ?? defaultPlayerSettings;
+    this.onTrackStarted = deps.onTrackStarted;
     for (const name of audioEvents) {
       this.audio.addEventListener(name, this.handlers[name]);
     }
@@ -229,7 +240,7 @@ export class PlayerController {
     }
     this.core = { ...this.core, queue: [...tracks] };
     this.consecutiveSkips = 0;
-    this.begin(index, 0, false);
+    this.startSong(index);
   }
 
   toggle(): void {
@@ -260,7 +271,7 @@ export class PlayerController {
     const { index, queue } = this.core;
     if (index !== undefined && index + 1 < queue.length) {
       this.consecutiveSkips = 0;
-      this.begin(index + 1, 0, false);
+      this.startSong(index + 1);
     }
   }
 
@@ -274,7 +285,7 @@ export class PlayerController {
       index > 0 &&
       this.position.positionSeconds <= this.settings.restartAfterSeconds
     ) {
-      this.begin(index - 1, 0, false);
+      this.startSong(index - 1);
       return;
     }
     this.seek(0);
@@ -305,6 +316,7 @@ export class PlayerController {
 
   /** Stops everything and forgets the queue (for example when the listener logs out). */
   stop(): void {
+    this.pendingReport = false;
     this.cancelPending();
     this.audio.pause();
     this.audio.src = '';
@@ -331,6 +343,28 @@ export class PlayerController {
   }
 
   // Starting a track -----------------------------------------------------------------------
+
+  /** Starts a song on purpose (chosen, or the next one): it will be reported once it really plays. */
+  private startSong(index: number): void {
+    this.pendingReport = true;
+    this.begin(index, 0, false);
+  }
+
+  private reportStart(): void {
+    if (!this.pendingReport) {
+      return;
+    }
+    this.pendingReport = false;
+    const track = this.currentTrack();
+    if (track === undefined || this.onTrackStarted === undefined) {
+      return;
+    }
+    try {
+      this.onTrackStarted(track);
+    } catch {
+      // Keeping a note of what was played must never interrupt the music.
+    }
+  }
 
   /** Starts `queue[index]` from `fromSeconds`: asks for a play link, then plays. */
   private begin(index: number, fromSeconds: number, isRecovery: boolean): void {
@@ -420,7 +454,7 @@ export class PlayerController {
         this.update({ status: 'error', message: tooManySkipsMessage });
         return;
       }
-      this.begin(index + 1, 0, false);
+      this.startSong(index + 1);
       this.update({
         message: `"${skippedTrack.title}" isn't available. Skipped to the next track.`,
       });
@@ -458,7 +492,7 @@ export class PlayerController {
       return;
     }
     if (index + 1 < queue.length) {
-      this.begin(index + 1, 0, false);
+      this.startSong(index + 1);
       return;
     }
     // The last track finished: stay on it, ready to play again from the start.

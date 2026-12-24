@@ -213,6 +213,41 @@ describe('TrackListLoader: load more', () => {
   });
 });
 
+describe('TrackListLoader: editing what is shown', () => {
+  it('changes the songs on screen without asking the server', async () => {
+    const t = setup();
+    t.loader.start();
+    await t.answer(0, page(['a', 'b', 'c'], 'next'));
+    t.loader.edit((songs) => songs.filter((song) => song.id !== 'b'));
+    expect(t.ready().tracks.map((x) => x.id)).toEqual(['a', 'c']);
+    expect(t.ready().nextCursor).toBe('next');
+    expect(t.requests).toHaveLength(1);
+  });
+
+  it('does nothing while the list is still loading or has failed', async () => {
+    const t = setup();
+    t.loader.start();
+    const loading = t.state();
+    t.loader.edit(() => [track('x')]);
+    expect(t.state()).toBe(loading);
+    await t.fail(0, apiError('UPSTREAM_UNAVAILABLE'));
+    const failed = t.state();
+    t.loader.edit(() => [track('x')]);
+    expect(t.state()).toBe(failed);
+    expect(t.state()).not.toHaveProperty('tracks');
+  });
+
+  it('tells listeners', async () => {
+    const t = setup();
+    t.loader.start();
+    await t.answer(0, page(['a']));
+    const listener = vi.fn();
+    t.loader.subscribe(listener);
+    t.loader.edit((songs) => songs);
+    expect(listener).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe('TrackListLoader: cancelling', () => {
   it('dispose cancels the request that is under way', () => {
     const t = setup();

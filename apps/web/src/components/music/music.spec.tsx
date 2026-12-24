@@ -87,6 +87,46 @@ describe('TrackRow', () => {
   });
 });
 
+describe('TrackRow in the library', () => {
+  it('adds a heart and a menu, and the layout that has room for them', () => {
+    const html = row({
+      heart: <button>HEART</button>,
+      menu: <button>MENU</button>,
+    });
+    expect(html).toContain('track-row--actions');
+    expect(html).toContain('<button>HEART</button>');
+    expect(html).toContain('<button>MENU</button>');
+  });
+
+  it('has no extra columns without them (search before the library, and tests)', () => {
+    const html = row();
+    expect(html).not.toContain('track-row--actions');
+    expect(html).not.toContain('track-row__heart');
+    expect(html).not.toContain('track-row__more');
+  });
+
+  it('puts other words in the grey column instead of the genre', () => {
+    const html = row({ extra: '2 hours ago · 5 plays' });
+    expect(html).toContain('2 hours ago · 5 plays');
+    expect(html).not.toContain('Electronic');
+  });
+
+  it('greys out a song that was taken down, says so, and cannot be played', () => {
+    const html = row({ isAvailable: false });
+    expect(html).toContain('track-row--unavailable');
+    expect(html).toContain('Unavailable');
+    expect(html).toContain(
+      '<span class="track-row__artist">Unavailable</span>',
+    );
+    expect(html).not.toContain('track-row__artist">Someone');
+    expect(html).toMatch(/<button[^>]*class="track-row__play"[^>]*disabled=""/);
+  });
+
+  it('a song that is available can be played', () => {
+    expect(row()).not.toMatch(/track-row__play"[^>]*disabled/);
+  });
+});
+
 describe('TrackCard', () => {
   const card = (isCurrent: boolean, isPlaying: boolean): string =>
     renderToStaticMarkup(

@@ -8,7 +8,16 @@ export type IconName =
   | 'volume'
   | 'home'
   | 'search'
-  | 'musicNote';
+  | 'musicNote'
+  | 'heart'
+  | 'heartFilled'
+  | 'more'
+  | 'plus'
+  | 'clock'
+  | 'library'
+  | 'shuffle'
+  | 'check'
+  | 'chevronRight';
 
 /** Outline shapes use the text color as their line; filled shapes use it as their fill. */
 const strokeProps = {
@@ -18,6 +27,9 @@ const strokeProps = {
   strokeLinecap: 'round',
   strokeLinejoin: 'round',
 } as const;
+
+const heartPath =
+  'M12 20.5s-7.5-4.6-9.2-9.3C1.6 7.6 3.7 4.5 7 4.5c2 0 3.5 1.1 5 3 1.5-1.9 3-3 5-3 3.3 0 5.4 3.1 4.2 6.7-1.7 4.7-9.2 9.3-9.2 9.3z';
 
 const shapes: Record<IconName, ReactElement> = {
   play: (
@@ -44,6 +56,31 @@ const shapes: Record<IconName, ReactElement> = {
       <path d="m16 16 4.5 4.5" {...strokeProps} />
     </>
   ),
+  heart: <path d={heartPath} {...strokeProps} />,
+  heartFilled: <path d={heartPath} />,
+  more: (
+    <>
+      <circle cx="5" cy="12" r="1.8" />
+      <circle cx="12" cy="12" r="1.8" />
+      <circle cx="19" cy="12" r="1.8" />
+    </>
+  ),
+  plus: <path d="M12 5v14M5 12h14" {...strokeProps} />,
+  clock: (
+    <>
+      <circle cx="12" cy="12" r="8.5" {...strokeProps} />
+      <path d="M12 7.5V12l3 2" {...strokeProps} />
+    </>
+  ),
+  library: <path d="M5 4v16M10 4v16M14.5 5.5l4 14" {...strokeProps} />,
+  shuffle: (
+    <path
+      d="M4 7h3.5c5 0 5 10 10 10H20M4 17h3.5c1.6 0 2.7-.8 3.6-2M13.4 9c.9-1.2 2-2 3.6-2H20M18 5l2 2-2 2M18 15l2 2-2 2"
+      {...strokeProps}
+    />
+  ),
+  check: <path d="M5 12.5l4.5 4.5L19 7" {...strokeProps} />,
+  chevronRight: <path d="M9 6l6 6-6 6" {...strokeProps} />,
   musicNote: (
     <>
       <path d="M9 17.5V6.2l10-2v11.3" {...strokeProps} />

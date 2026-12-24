@@ -1,7 +1,9 @@
 import type { Metadata } from 'next';
 import { Geist, Geist_Mono as GeistMono } from 'next/font/google';
 import type { ReactElement, ReactNode } from 'react';
+import { Toast } from '@heroui/react';
 import { AuthProvider } from '@/components/auth/authProvider';
+import { LibraryProvider } from '@/components/library/libraryProvider';
 import { AppFrame } from '@/components/shell/appFrame';
 import { PlayerProvider } from '@/components/player/playerProvider';
 import '@/styles/globals.css';
@@ -31,9 +33,12 @@ export default function rootLayout({
     <html lang="en" className={`${geistSans.variable} ${geistMono.variable}`}>
       <body>
         <AuthProvider>
-          <PlayerProvider>
-            <AppFrame>{children}</AppFrame>
-          </PlayerProvider>
+          <LibraryProvider>
+            <PlayerProvider>
+              <AppFrame>{children}</AppFrame>
+            </PlayerProvider>
+          </LibraryProvider>
+          <Toast.Provider placement="bottom" />
         </AuthProvider>
       </body>
     </html>

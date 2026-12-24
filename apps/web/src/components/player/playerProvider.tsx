@@ -82,6 +82,10 @@ export function PlayerProvider({
       audio,
       fetchLink: (trackId, signal) => client.streamLink(trackId, { signal }),
       now: () => Date.now(),
+      // Keeping a note of what was played is fire-and-forget: it must never get in the music's way.
+      onTrackStarted: (song) => {
+        client.recordPlay(song.id).catch(() => undefined);
+      },
     });
     const storage = browserStorage();
     player.setVolume(readVolume(storage));
