@@ -315,6 +315,21 @@ What the code does today, verified in real Chrome against the real API and Audiu
 | Look | Layout follows Apple Music's desktop web player (sidebar, top player bar, cover rows). Palette is warm neutrals only; the accent is the text colour itself. All colours are tokens in `globals.css`. |
 | Media keys | `navigator.mediaSession` shows the track on the lock screen and routes the media keys and headphone buttons to the player. |
 
+#### 4.1.2 Library web UI as built (slices 3d and 3e)
+
+What the code does today, verified in real Chrome (57 checks on desktop and a 390 px phone) against the real API (ADR-021).
+
+| Piece | Behaviour |
+|---|---|
+| Hearts | `LikeStates` (plain class, no React): one place that knows which songs are liked. A list asks about its songs in batches of 50, however often it re-renders. A press flips the heart at once; requests for one song go out one at a time and the last press wins; if the server refuses, the heart goes back to what the server last confirmed and a notice appears. `reset()` on logout throws away answers to older questions. |
+| Playlists in the sidebar | `PlaylistsStore` (plain class): loads once after login, keeps the list newest change first, and refreshes in place without flicker (a failed refresh keeps showing the old list). Create, rename, delete and add-song report `created`, `renamed`, `deleted`, `added`, `alreadyThere` or `failed` with words for the person. |
+| Library provider | `LibraryProvider` creates both and wires them to login and logout. Hooks read one song's heart (`useLikeState`) or the playlists, so a row re-renders only when its own heart changes. |
+| Recording plays | `PlayerController` calls `onTrackStarted` once when a song actually starts playing (the first `playing` event after the person, Next, Previous or the end of the last song started it). Resume, a restart after an expired link and audio-error recovery do not count. A failure while reporting is swallowed: it never interrupts the music. |
+| Lists | `TrackListLoader` and `useTrackList` are generic over the item, so search, Liked Songs, Recently Played and a playlist share one loader and one view (`TrackListView`: loading shapes, reason with "Try again", empty message, rows, "Load more"). The loader can edit what is on screen (`edit`) and start again (`reload`). |
+| Playlist page | Moves and removes change the screen first (`moveItem`, `removeItem`, pure functions), then call the API; if it fails, a notice appears and the list reloads to match the server. Play and Shuffle use only songs that can still be played. |
+| Menus and dialogs | HeroUI `Dropdown` (with a submenu for Add to playlist), `Modal` for the name, `AlertDialog` for delete, `Toast` for notices. The name is checked with the same schema as the API before it is sent. |
+| Phones | The sidebar's Library section is hidden; Library becomes a third tab in the bottom bar and opens `/library`. Rows show only the cover, title, heart and "…". |
+
 ### 4.2 NestJS API
 
 The API is stateless and responsible for:
@@ -525,9 +540,10 @@ erDiagram
 | `users` | `id`, `emailNormalized`, `passwordHash`, `displayName`, `status`, timestamps | Unique normalized email, with a database CHECK that it is already trimmed and lowercase; Argon2id password hash |
 | `userSessions` | `id`, `userId`, `familyId`, `refreshTokenHash`, `userAgent`, `createdAt`, `expiresAt`, `rotatedAt`, `revokedAt` | One row per issued refresh token; store the SHA-256 hash only. Refresh rotates: using a token sets `rotatedAt` and inserts a new row in the same `familyId`; presenting an already-rotated token revokes the whole family (theft signal). Indexes on `userId`, `familyId`, `expiresAt` |
 | `tracks` | `id`, `provider`, `providerTrackId`, `title`, `artistName`, `albumName`, `artworkUrl`, `durationMs`, `genre`, `isStreamable`, `metadataUpdatedAt` | Unique `(provider, providerTrackId)`; no permanent temporary stream URL |
-| `playlists` | `id`, `ownerId`, `name`, `visibility`, timestamps | Index `(ownerId, updatedAt DESC)` |
-| `playlistTracks` | `playlistId`, `trackId`, `position`, `addedBy`, `createdAt` | Unique `(playlistId, trackId)` and `(playlistId, position)`; reorder transactionally |
-| `userTrackLikes` | `userId`, `trackId`, `createdAt` | Composite primary key `(userId, trackId)` |
+| `playlists` | `id`, `ownerId`, `name`, timestamps | Index `(ownerId, updatedAt DESC)`. Private only: there is no visibility column (ADR-021) |
+| `playlistTracks` | `playlistId`, `trackId`, `position`, `createdAt` | Primary key `(playlistId, trackId)` (a song once per playlist); unique `(playlistId, position)` that is DEFERRABLE so one statement can renumber several rows; positions run 0, 1, 2 with no gaps; reorder under a row lock |
+| `userTrackLikes` | `userId`, `trackId`, `createdAt` | Composite primary key `(userId, trackId)`; `createdAt` is `timestamptz(3)` (milliseconds, so a page cursor made in JavaScript cannot skip rows); index `(userId, createdAt DESC, trackId DESC)` |
+| `userTrackPlays` | `userId`, `trackId`, `lastPlayedAt`, `playCount` | Composite primary key `(userId, trackId)`: one row per song, updated in place by an atomic upsert (count + 1, the time never moves back). This is "Recently played"; the full log of plays stays `playbackEvents` in Phase 4 |
 | `playbackSessions` | `id`, `userId`, `trackId`, `deviceId`, `startedAt`, `lastProgressAt`, `endedAt`, `status` | Index `(userId, startedAt DESC)` |
 | `playbackEvents` | `id`, `userId`, `sessionId`, `trackId`, `eventType`, `occurredAt`, `receivedAt`, `idempotencyKey`, `processedAt`, `payload` | Unique idempotency key scoped to user/session; `processedAt` is NULL until the event processor finishes; JSONB payload size-limited |
 | `processedEvents` | `consumerName`, `eventId`, `processedAt` | Composite primary key; `consumerName` is the processor/job name (for example `daily-stats`, `preference-signals`); protects each processor from duplicate side effects |
@@ -609,7 +625,7 @@ All public backend endpoints use `/v1`. Use OpenAPI generation from NestJS or sh
 | `POST` | `/v1/playback/sessions` | Create playback session and resolve playable URL |
 | `POST` | `/v1/playback/sessions/:sessionId/events` | Submit started/progress/completed/skipped event |
 | `POST` | `/v1/playback/sessions/:sessionId/stop` | Mark session stopped |
-| `GET` | `/v1/me/history?limit=&cursor=` | Paginated history |
+| `GET` | `/v1/me/history?cursor=` | Recently played, one row per song (built, 3b). `POST /v1/me/history` notes a start (204) |
 
 ### 8.1 Catalog as built (slice 2c)
 
@@ -631,20 +647,38 @@ What the code does today, verified against the real Audius and in real Chrome (A
 
 Redis memory is the one risk to watch: every distinct search is an entry kept for 6 hours. The per-user limit bounds one account; on Upstash also set the eviction policy to `allkeys-lru`.
 
-### Library and playlists
+### Library and playlists (built, slices 3a to 3c)
 
 | Method | Endpoint | Purpose |
 |---|---|---|
-| `GET` | `/v1/me/playlists` | List owned playlists |
-| `POST` | `/v1/me/playlists` | Create playlist |
-| `GET` | `/v1/playlists/:playlistId` | Read playlist with visibility checks |
-| `PATCH` | `/v1/playlists/:playlistId` | Update name/visibility |
-| `DELETE` | `/v1/playlists/:playlistId` | Delete owned playlist |
-| `POST` | `/v1/playlists/:playlistId/tracks` | Add track |
-| `DELETE` | `/v1/playlists/:playlistId/tracks/:trackId` | Remove track |
-| `PUT` | `/v1/playlists/:playlistId/reorder` | Reorder transactionally |
-| `PUT` | `/v1/me/likes/:trackId` | Like track (idempotent) |
-| `DELETE` | `/v1/me/likes/:trackId` | Unlike track |
+| `GET` | `/v1/me/playlists` | List owned playlists (summary: name, song count, total length, up to 4 cover URLs, `updatedAt`), newest change first |
+| `POST` | `/v1/me/playlists` | Create playlist `{ name }` (201) |
+| `GET` | `/v1/playlists/:playlistId` | Read an owned playlist with its songs, in order, 50 a page; someone else's is a plain 404 |
+| `PATCH` | `/v1/playlists/:playlistId` | Rename |
+| `DELETE` | `/v1/playlists/:playlistId` | Delete (204) |
+| `POST` | `/v1/playlists/:playlistId/tracks` | Add a song `{ trackId }`: 201 added, 200 `added: false` if already there, 404 unknown song, 409 `LIMIT_REACHED` |
+| `DELETE` | `/v1/playlists/:playlistId/tracks/:trackId` | Remove a song (204) |
+| `PUT` | `/v1/playlists/:playlistId/tracks/:trackId/position` | Move a song `{ position }`; a place past the end is clamped; answers `{ playlist }` |
+| `PUT` | `/v1/me/likes/:trackId` | Like (204, idempotent) |
+| `DELETE` | `/v1/me/likes/:trackId` | Unlike (204, idempotent) |
+| `GET` | `/v1/me/likes?cursor=` | Liked songs, newest first |
+| `GET` | `/v1/me/likes/status?trackIds=a,b` | Which of up to 50 songs are liked |
+
+### 8.2 Library as built (slices 3a to 3c)
+
+What the code does today, verified by API tests against real Postgres and Redis and in real Chrome (ADR-021).
+
+| Piece | Behaviour |
+|---|---|
+| Where it lives | `apps/api/src/library/` (likes, history and playlists, each a controller, a service and a store that holds the SQL). Shapes and limits are in `packages/contracts/src/library.ts`, so the API, the website and the tests share one definition. |
+| Ownership | Every query is scoped by the logged-in user. Another person's playlist answers 404, not 403, so ids cannot be probed. |
+| Limits | Name 1 to 100 characters (counted as characters, an emoji is one), trimmed, spaces collapsed, control and text-direction characters refused. 100 playlists per user, 1,000 songs per playlist, lists in pages of 50. The ceilings answer 409 `LIMIT_REACHED`. |
+| Paging | Likes and history page by the keyset `(time, trackId)`; a playlist pages by position. A cursor is an opaque string; a damaged one is 400. A page never repeats or skips a row while the list changes underneath it. |
+| Concurrency | A change to one playlist takes `SELECT ... FOR UPDATE` on its row, so two tabs cannot leave gaps or duplicates in `position`. Creating a playlist takes `FOR NO KEY UPDATE` on the user row, so two creates cannot both pass the cap of 100. |
+| Liked and played songs | Stored by track id. A song that was taken down stays in the list with `isAvailable: false` (the website greys it out and will not play it). |
+| History | `POST /v1/me/history` is one atomic upsert: the count goes up by one and `lastPlayedAt` never moves back. 204 with no body. |
+| Rate limits | Per IP, in memory like the others: like and unlike 60 a minute, history 200 a minute, playlist changes 60 a minute. |
+| Errors | 400 `VALIDATION_ERROR`, 401, 404 `NOT_FOUND`, 409 `LIMIT_REACHED`, 429 `RATE_LIMITED`, 503 `SERVICE_UNAVAILABLE`. |
 
 ### Recommendations and AI
 
@@ -1082,7 +1116,7 @@ Claude Code must implement this project in small approved phases and must inspec
 
 **Exit gate:** An authenticated user can search, select and play an available track in the browser; the API does not proxy audio bytes.
 
-### Phase 3 — Library and relational data
+### Phase 3 — Library and relational data — **Complete** (slices 3a to 3f; see ADR-021)
 
 - Implement playlists, likes and saved tracks.
 - Add schema constraints, migrations and ownership enforcement.
@@ -1220,6 +1254,7 @@ Create one short ADR per decision, recording context, options, decision, trade-o
 | ADR-018 | Auth as built: Argon2id; 15-minute access JWT plus rotating opaque refresh token in HttpOnly cookies; both cookies live for the login lifetime so an expired access token is distinguishable from no login; Origin check instead of a CSRF token; in-memory rate limits (single API process). Details in 12.1. | Accepted |
 | ADR-019 | Catalog as built: provider code lives inside the API (`musicProviders/`), not a new package; the play link is JSON `{ url, expiresAt }`, not a 302 redirect, so the web app controls retries and never navigates to a signed address; every catalog route needs a login; unplayable tracks are hidden; search pages are cached 60 s and kept 6 h as a stale fallback (not 24 h, to bound Redis memory); play links are never stored. Details in 8.1. Decided 2026-12-22. | Accepted |
 | ADR-020 | Web app as built: the layout follows Apple Music's web player (sidebar, player along the top, covers and rows), with a warm-neutral palette and no brand colour; one `<audio>` in the root layout so music survives navigation; player and list loading are plain classes tested without a browser; search runs on Enter, not while typing; play links are asked for on demand and never stored. Details in 4.1.1. Decided 2026-12-22. | Accepted |
+| ADR-021 | Library as built: playlists are private only (no visibility column); "recently played" is one row per song with a play count, not a log (the log is Phase 4); a song appears once per playlist; limits of 100 playlists, 1,000 songs per playlist and pages of 50 live in `packages/contracts`; reordering is a position endpoint under a row lock with a deferrable unique `(playlistId, position)`, not a whole-list reorder; times that page lists are `timestamptz(3)` so a JavaScript cursor cannot skip rows; another person's playlist is a plain 404; the website keeps likes and playlists in plain classes (`LikeStates`, `PlaylistsStore`) and applies changes at once, rolling back with a notice when the server refuses; a play is reported once when a song starts, never on resume or retry, and a failure never interrupts the music. Details in 4.1.2 and 8.2. Decided 2026-12-23. | Accepted |
 
 ---
 
