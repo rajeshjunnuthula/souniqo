@@ -26,6 +26,24 @@ enum MusicProvider {
   @@map("musicProvider")
 }
 
+// What a playback event says: a song started playing, or a listen of it ended.
+enum PlaybackEventType {
+  started
+  ended
+
+  @@map("playbackEventType")
+}
+
+// How a listen ended: the song finished, the listener moved on, or the player simply stopped
+// (tab closed, logged out).
+enum PlaybackOutcome {
+  completed
+  skipped
+  stopped
+
+  @@map("playbackOutcome")
+}
+
 model User {
   id              String     @id @default(uuid(7)) @db.Uuid
   emailNormalized String     @unique
@@ -35,10 +53,11 @@ model User {
   createdAt       DateTime   @default(now()) @db.Timestamptz(6)
   updatedAt       DateTime   @updatedAt @db.Timestamptz(6)
 
-  sessions  UserSession[]
-  playlists Playlist[]
-  likes     UserTrackLike[]
-  plays     UserTrackPlay[]
+  sessions       UserSession[]
+  playlists      Playlist[]
+  likes          UserTrackLike[]
+  plays          UserTrackPlay[]
+  playbackEvents PlaybackEvent[]
 
   @@map("users")
 }
@@ -84,6 +103,8 @@ model Track {
   playlistEntries PlaylistTrack[]
   likes           UserTrackLike[]
   plays           UserTrackPlay[]
+  playbackEvents  PlaybackEvent[]
+  dailyStats      DailyTrackStat[]
 
   @@unique([provider, providerTrackId])
   @@map("tracks")
@@ -152,4 +173,46 @@ model UserTrackPlay {
   @@id([userId, trackId])
   @@index([userId, lastPlayedAt(sort: Desc), trackId(sort: Desc)])
   @@map("userTrackPlays")
+}
+
+// One thing the player reported: a song started, or a listen of it ended. Never changed after it
+// is saved. `id` is made by the player, so sending the same event twice is harmless: the primary key
+// refuses the second copy, and the API only updates the counters for an event that was new.
+// Which fields an event has for each type is enforced by a CHECK rule in the migration SQL.
+model PlaybackEvent {
+  userId     String            @db.Uuid
+  id         String            @db.Uuid
+  trackId    String            @db.Uuid
+  type       PlaybackEventType
+  // Only an `ended` event has these two.
+  outcome    PlaybackOutcome?
+  listenedMs Int?
+  // When it happened on the listener's device (clamped by the API), and when we got it.
+  occurredAt DateTime          @db.Timestamptz(3)
+  receivedAt DateTime          @default(now()) @db.Timestamptz(3)
+
+  user  User  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  track Track @relation(fields: [trackId], references: [id], onDelete: Restrict)
+
+  @@id([userId, id])
+  @@index([userId, occurredAt(sort: Desc)])
+  @@map("playbackEvents")
+}
+
+// Counters per song per UTC day, added to by atomic upsert in the same transaction that saves the
+// event. They can always be rebuilt from `playbackEvents`, so deleting a song deletes its counters.
+model DailyTrackStat {
+  trackId         String   @db.Uuid
+  statDate        DateTime @db.Date
+  playCount       Int      @default(0)
+  completionCount Int      @default(0)
+  skipCount       Int      @default(0)
+  // Sum of the time actually listened, in milliseconds (a day of busy listening can pass 2^31).
+  listenedMs      BigInt   @default(0)
+
+  track Track @relation(fields: [trackId], references: [id], onDelete: Cascade)
+
+  @@id([trackId, statDate])
+  @@index([statDate, playCount(sort: Desc)])
+  @@map("dailyTrackStats")
 }

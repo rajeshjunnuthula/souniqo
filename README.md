@@ -101,7 +101,9 @@ Everything here needs a login and belongs to one person. Someone else's playlist
 Prisma 7 with PostgreSQL. The schema is `packages/database/prisma/schema.prisma`; migrations live in `packages/database/prisma/migrations` and are committed. The generated client (`src/generated`) is not committed: `pnpm db:generate` creates it.
 
 - Tables and columns are camelCase (`userSessions.refreshTokenHash`). In raw SQL, quote identifiers: `SELECT "userId" FROM "userSessions"`.
-- Change the schema by editing `schema.prisma`, then `pnpm db:migrate -- --name what_changed`. Never edit a migration that has been applied anywhere else.
+- Change the schema by editing `schema.prisma`, then create the migration without applying it: `pnpm --filter @souniqo/database exec prisma migrate dev --name what_changed --create-only`. Never edit a migration that has been applied anywhere else.
+- **Read the generated SQL before applying it.** Prisma cannot model the deferrable unique rule on playlist positions, so it adds `DROP INDEX "playlistTracks_playlistId_position_key"` to every new migration. **Delete that line**, or the rule disappears (an integration test fails if it does). Rules Prisma cannot model (CHECKs, deferrable keys) are added by hand at the bottom of the SQL.
+- Apply with `pnpm db:migrateDeploy`, not `migrate dev`: after applying, `migrate dev` sees the same "drift" and waits for a name for a second migration.
 - Integration tests run against their own `souniqotest` database, created automatically, so they can never touch development data.
 
 ## Code standards (TypeScript)
