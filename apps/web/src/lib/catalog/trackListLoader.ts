@@ -1,13 +1,17 @@
-import type { Track, TrackPage } from '@souniqo/contracts';
 import { isAbortError } from '../api/apiError';
 import { describeLoadFailure } from './loadFailure';
 
 /** What a list of tracks on a page is doing. One state, so it can never be loading and failed at once. */
-export type TrackListState =
+/** One song in a list: anything with an id (a catalog song, a library song, a recently played song). */
+export interface ListItem {
+  id: string;
+}
+
+export type TrackListState<Item extends ListItem = ListItem> =
   | { status: 'loading' }
   | {
       status: 'ready';
-      tracks: readonly Track[];
+      tracks: readonly Item[];
       /** Where the next page starts, or null at the end. */
       nextCursor: string | null;
       isLoadingMore: boolean;
@@ -16,19 +20,25 @@ export type TrackListState =
     }
   | { status: 'error'; message: string };
 
-export const loadingState: TrackListState = { status: 'loading' };
+export const loadingState: TrackListState<never> = { status: 'loading' };
 
 /** Fetches one page. `cursor` is undefined for the first page. Must reject with an abort error when `signal` aborts. */
-export type LoadPage = (
+/** One page of a list, whatever the list is. */
+export interface Page<Item extends ListItem> {
+  tracks: readonly Item[];
+  nextCursor: string | null;
+}
+
+export type LoadPage<Item extends ListItem = ListItem> = (
   cursor: string | undefined,
   signal: AbortSignal,
-) => Promise<TrackPage>;
+) => Promise<Page<Item>>;
 
 /** `more` added after `existing`, leaving out tracks already there (pages can overlap when the ranking moves). */
-export function mergeTracks(
-  existing: readonly Track[],
-  more: readonly Track[],
-): Track[] {
+export function mergeTracks<Item extends ListItem>(
+  existing: readonly Item[],
+  more: readonly Item[],
+): Item[] {
   const seen = new Set(existing.map((track) => track.id));
   const merged = [...existing];
   for (const track of more) {
@@ -44,16 +54,16 @@ export function mergeTracks(
  * Loads a list of tracks a page at a time. No React in here: a hook subscribes to it.
  * Dropping it (dispose) cancels whatever is loading, so a newer search never meets an older answer.
  */
-export class TrackListLoader {
-  private state: TrackListState = loadingState;
+export class TrackListLoader<Item extends ListItem = ListItem> {
+  private state: TrackListState<Item> = loadingState;
   private readonly listeners = new Set<() => void>();
   private pending: AbortController | undefined;
   /** Bumped by every new request and by dispose, so a late answer can tell it is stale. */
   private generation = 0;
 
-  constructor(private readonly loadPage: LoadPage) {}
+  constructor(private readonly loadPage: LoadPage<Item>) {}
 
-  getSnapshot = (): TrackListState => this.state;
+  getSnapshot = (): TrackListState<Item> => this.state;
 
   subscribe = (listener: () => void): (() => void) => {
     this.listeners.add(listener);
@@ -105,6 +115,17 @@ export class TrackListLoader {
     );
   }
 
+  /**
+   * Changes the songs already shown without asking the server, for an edit the page has just made
+   * (a song removed or moved). Does nothing unless the list has loaded.
+   */
+  edit(change: (tracks: readonly Item[]) => readonly Item[]): void {
+    const current = this.state;
+    if (current.status === 'ready') {
+      this.set({ ...current, tracks: change(current.tracks) });
+    }
+  }
+
   /** Cancels any request and stops telling listeners anything. */
   dispose(): void {
     this.generation += 1;
@@ -115,8 +136,8 @@ export class TrackListLoader {
 
   private async fetchPage(
     cursor: string | undefined,
-    onPage: (page: TrackPage) => TrackListState,
-    onFailure: (message: string) => TrackListState = (message) => ({
+    onPage: (page: Page<Item>) => TrackListState<Item>,
+    onFailure: (message: string) => TrackListState<Item> = (message) => ({
       status: 'error',
       message,
     }),
@@ -138,7 +159,7 @@ export class TrackListLoader {
     }
   }
 
-  private set(state: TrackListState): void {
+  private set(state: TrackListState<Item>): void {
     this.state = state;
     for (const listener of this.listeners) {
       listener();

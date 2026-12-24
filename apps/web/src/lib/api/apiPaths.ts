@@ -13,7 +13,37 @@ export const apiPaths = {
   me: '/v1/me',
   searchTracks: '/v1/tracks/search',
   trendingTracks: '/v1/tracks/trending',
+  likes: '/v1/me/likes',
+  likeStatus: '/v1/me/likes/status',
+  history: '/v1/me/history',
+  playlists: '/v1/me/playlists',
 } as const;
+
+const encoded = encodeURIComponent;
+
+/** One liked song (`trackId` is our own id). */
+export function likePath(trackId: string): string {
+  return `${apiPaths.likes}/${encoded(trackId)}`;
+}
+
+export function playlistPath(playlistId: string): string {
+  return `/v1/playlists/${encoded(playlistId)}`;
+}
+
+export function playlistTracksPath(playlistId: string): string {
+  return `${playlistPath(playlistId)}/tracks`;
+}
+
+export function playlistTrackPath(playlistId: string, trackId: string): string {
+  return `${playlistTracksPath(playlistId)}/${encoded(trackId)}`;
+}
+
+export function playlistPositionPath(
+  playlistId: string,
+  trackId: string,
+): string {
+  return `${playlistTrackPath(playlistId, trackId)}/position`;
+}
 
 /** The play-link endpoint of one track (`trackId` is our own id, never a provider id). */
 export function streamLinkPath(trackId: string): string {

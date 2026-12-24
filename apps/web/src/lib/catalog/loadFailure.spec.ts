@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { ApiError, type ClientErrorCode } from '../api/apiError';
-import { describeLoadFailure, genericLoadMessage } from './loadFailure';
+import {
+  describeLoadFailure,
+  genericLoadMessage,
+  notFoundLoadMessage,
+} from './loadFailure';
 
 const message = (code: ClientErrorCode, retryAfterSeconds?: number): string =>
   describeLoadFailure(
@@ -15,6 +19,10 @@ describe('describeLoadFailure', () => {
     ['UNAUTHENTICATED', /Log in again/],
   ] as const)('explains %s', (code, words) => {
     expect(message(code)).toMatch(words);
+  });
+
+  it('says it could not find something that is gone, or is not the listener’s', () => {
+    expect(message('NOT_FOUND')).toBe(notFoundLoadMessage);
   });
 
   it('says how long to wait when rate limited', () => {

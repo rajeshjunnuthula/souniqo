@@ -1,15 +1,14 @@
 'use client';
 
-import { Button } from '@heroui/react';
 import { useSearchParams } from 'next/navigation';
 import { useCallback, type ReactElement } from 'react';
 import { defaultApiClient } from '@/lib/api/defaultClient';
 import { parseSearchText } from '@/lib/catalog/searchText';
 import { useTrackList } from '@/lib/catalog/useTrackList';
-import { ListMessage, RowSkeletons } from '../catalog/listStatus';
+import { ListMessage } from '../catalog/listStatus';
 import { SearchBox } from '../catalog/searchBox';
-import { usePlayTrack } from '../catalog/usePlayTrack';
-import { TrackRow } from '../music/trackRow';
+import { TrackListView } from '../catalog/trackListView';
+import { SongRow } from '../library/songRow';
 
 /** The search page: the box, and what the address's `q` finds. */
 export function SearchResults(): ReactElement {
@@ -42,62 +41,15 @@ function Results({ text }: { text: string }): ReactElement {
       defaultApiClient.searchTracks({ q: text, cursor }, { signal }),
     [text],
   );
-  const { state, loadMore, retry } = useTrackList(`search:${text}`, loadPage);
-  const tracks = state.status === 'ready' ? state.tracks : [];
-  const playback = usePlayTrack(tracks);
-
-  switch (state.status) {
-    case 'loading':
-      return <RowSkeletons />;
-    case 'error':
-      return (
-        <ListMessage
-          isProblem
-          message={state.message}
-          actionLabel="Try again"
-          onAction={retry}
-        />
-      );
-    case 'ready':
-      if (state.tracks.length === 0) {
-        return (
-          <ListMessage
-            isProblem={false}
-            message={`No results for "${text}". Check the spelling or try different words.`}
-          />
-        );
-      }
-      return (
-        <>
-          <ul className="track-list" aria-label={`Results for ${text}`}>
-            {state.tracks.map((track, index) => (
-              <TrackRow
-                key={track.id}
-                track={track}
-                position={index + 1}
-                isCurrent={playback.isCurrent(track)}
-                isPlaying={playback.isPlaying}
-                onPlay={playback.play}
-              />
-            ))}
-          </ul>
-          {state.moreMessage === undefined ? null : (
-            <p className="list-message__text" role="alert">
-              {state.moreMessage}
-            </p>
-          )}
-          {state.nextCursor === null ? null : (
-            <div className="load-more">
-              <Button
-                variant="secondary"
-                isPending={state.isLoadingMore}
-                onPress={loadMore}
-              >
-                {state.moreMessage === undefined ? 'Load more' : 'Try again'}
-              </Button>
-            </div>
-          )}
-        </>
-      );
-  }
+  const list = useTrackList(`search:${text}`, loadPage);
+  return (
+    <TrackListView
+      list={list}
+      label={`Results for ${text}`}
+      emptyMessage={`No results for "${text}". Check the spelling or try different words.`}
+      renderRow={(song, index, playback) => (
+        <SongRow key={song.id} song={song} index={index} playback={playback} />
+      )}
+    />
+  );
 }

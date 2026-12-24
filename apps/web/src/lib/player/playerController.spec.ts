@@ -78,7 +78,9 @@ const settle = (): Promise<void> =>
     setTimeout(resolve, 0);
   });
 
-function setup(options: { ignoreAbort?: boolean } = {}) {
+function setup(
+  options: { ignoreAbort?: boolean; reportThrows?: boolean } = {},
+) {
   const audio = new FakeAudio();
   const clock = { now: Date.UTC(2026, 11, 22, 12, 0, 0) };
   const pending: PendingLink[] = [];
@@ -97,10 +99,17 @@ function setup(options: { ignoreAbort?: boolean } = {}) {
         });
       }
     });
+  const started: string[] = [];
   const player = new PlayerController({
     audio,
     fetchLink,
     now: () => clock.now,
+    onTrackStarted: (song) => {
+      started.push(song.id);
+      if (options.reportThrows === true) {
+        throw new Error('the report failed');
+      }
+    },
   });
   const linkFor = (trackId: string): StreamLink => {
     counter += 1;
@@ -139,6 +148,7 @@ function setup(options: { ignoreAbort?: boolean } = {}) {
   const message = () => player.getSnapshot().message;
   const current = () => player.getSnapshot().currentTrack?.id;
   return {
+    started,
     audio,
     clock,
     pending,
@@ -863,5 +873,140 @@ describe('subscribing', () => {
     t.player.dispose();
     expect(t.audio.listenerCount()).toBe(0);
     expect(t.audio.src).toBe('');
+  });
+});
+
+describe('reporting that a song started playing', () => {
+  it('reports the chosen song once, when it really plays (not when it is only loading)', async () => {
+    const t = setup();
+    t.player.playFrom(tracks, 1);
+    expect(t.started).toEqual([]);
+    await t.answer();
+    expect(t.started).toEqual([]);
+    t.audio.emit('playing');
+    expect(t.started).toEqual(['t2']);
+  });
+
+  it('does not report again when playing carries on after buffering', async () => {
+    const t = setup();
+    await t.start(0);
+    t.audio.emit('waiting');
+    t.audio.emit('playing');
+    t.audio.emit('waiting');
+    t.audio.emit('playing');
+    expect(t.started).toEqual(['t1']);
+  });
+
+  it('does not report a pause and a resume', async () => {
+    const t = setup();
+    await t.start(0);
+    t.player.toggle();
+    t.player.toggle();
+    t.audio.emit('playing');
+    expect(t.started).toEqual(['t1']);
+  });
+
+  it('does not report a resume that needed a new play link, nor a jump that did', async () => {
+    const t = setup();
+    await t.start(0);
+    t.player.toggle();
+    t.clock.now += linkLifetimeMs;
+    t.player.toggle();
+    await t.answer();
+    t.audio.emit('playing');
+    t.clock.now += linkLifetimeMs;
+    t.player.seek(100);
+    await t.answer();
+    t.audio.emit('playing');
+    expect(t.started).toEqual(['t1']);
+  });
+
+  it('does not report when the audio fails midway and carries on from a new link', async () => {
+    const t = setup();
+    await t.start(0);
+    t.audio.emit('error');
+    await t.answer();
+    t.audio.emit('playing');
+    expect(t.started).toEqual(['t1']);
+  });
+
+  it('reports each song that comes next, one after another', async () => {
+    const t = setup();
+    await t.start(0);
+    t.audio.emit('ended');
+    await t.answer();
+    t.audio.emit('playing');
+    t.player.next();
+    await t.answer();
+    t.audio.emit('playing');
+    expect(t.started).toEqual(['t1', 't2', 't3']);
+  });
+
+  it('reports the song "previous" goes back to, but not a restart of the same song', async () => {
+    const t = setup();
+    await t.start(1);
+    t.audio.currentTime = 1;
+    t.audio.emit('timeupdate');
+    t.player.previous();
+    await t.answer();
+    t.audio.emit('playing');
+    expect(t.started).toEqual(['t2', 't1']);
+    t.audio.currentTime = 50;
+    t.audio.emit('timeupdate');
+    t.player.previous();
+    expect(t.started).toEqual(['t2', 't1']);
+  });
+
+  it('pressing play on the loaded song (pause and resume) is not a new start', async () => {
+    const t = setup();
+    await t.start(0);
+    t.player.playFrom(tracks, 0);
+    t.player.playFrom(tracks, 0);
+    t.audio.emit('playing');
+    expect(t.started).toEqual(['t1']);
+  });
+
+  it('reports a retry once, when the song finally plays after the link failed', async () => {
+    const t = setup();
+    t.player.playFrom(tracks, 0);
+    await t.fail(apiError('UPSTREAM_UNAVAILABLE'));
+    expect(t.started).toEqual([]);
+    t.player.toggle();
+    await t.answer();
+    t.audio.emit('playing');
+    expect(t.started).toEqual(['t1']);
+  });
+
+  it('does not report a song that was skipped because it was taken down, only the one that plays', async () => {
+    const t = setup();
+    t.player.playFrom(tracks, 0);
+    await t.fail(apiError('TRACK_UNAVAILABLE'));
+    await t.answer();
+    t.audio.emit('playing');
+    expect(t.started).toEqual(['t2']);
+  });
+
+  it('does not report a song that never plays', async () => {
+    const t = setup();
+    t.player.playFrom(tracks, 0);
+    await t.fail(apiError('UPSTREAM_UNAVAILABLE'));
+    t.player.stop();
+    expect(t.started).toEqual([]);
+  });
+
+  it('does not report a song started and then stopped before it played', async () => {
+    const t = setup();
+    t.player.playFrom(tracks, 0);
+    await t.answer();
+    t.player.stop();
+    t.audio.emit('playing');
+    expect(t.started).toEqual([]);
+  });
+
+  it('keeps playing when the report itself fails', async () => {
+    const t = setup({ reportThrows: true });
+    await t.start(0);
+    expect(t.status()).toBe('playing');
+    expect(t.started).toEqual(['t1']);
   });
 });

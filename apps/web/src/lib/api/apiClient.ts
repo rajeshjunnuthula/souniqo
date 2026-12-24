@@ -12,6 +12,13 @@ import {
   type TrendingTracksQuery,
 } from '@souniqo/contracts';
 import { ApiError, isAbortError } from './apiError';
+import type {
+  CallOptions,
+  HttpMethod,
+  Parser,
+  Transport,
+} from './apiTransport';
+import { libraryApi, type LibraryApi } from './libraryApi';
 import { apiBasePath, apiPaths, streamLinkPath } from './apiPaths';
 
 const refreshRetryDelayMs = 150;
@@ -23,10 +30,7 @@ const jsonHeaders = {
   'Content-Type': 'application/json',
 } as const;
 
-/** What can be changed per call. `signal` cancels the request (the call then rejects with an abort error). */
-export interface CallOptions {
-  signal?: AbortSignal | undefined;
-}
+export type { CallOptions } from './apiTransport';
 
 /** The search the API accepts, as the page has it: `limit` is optional (the API has a default). */
 export type SearchInput = Pick<SearchTracksQuery, 'q' | 'cursor'> &
@@ -34,7 +38,7 @@ export type SearchInput = Pick<SearchTracksQuery, 'q' | 'cursor'> &
 export type TrendingInput = Pick<TrendingTracksQuery, 'genre' | 'cursor'> &
   Partial<Pick<TrendingTracksQuery, 'limit'>>;
 
-export interface ApiClient {
+export interface ApiClient extends LibraryApi {
   register(input: RegisterRequest): Promise<PublicUser>;
   login(input: LoginRequest): Promise<PublicUser>;
   logout(): Promise<void>;
@@ -46,13 +50,6 @@ export interface ApiClient {
   ): Promise<TrackPage>;
   /** A fresh play link. Never keep one: ask again when it is needed. */
   streamLink(trackId: string, options?: CallOptions): Promise<StreamLink>;
-}
-
-/** Anything with a `safeParse`, which every Zod schema has. Lets this file avoid importing Zod. */
-interface Parser<Value> {
-  safeParse(
-    input: unknown,
-  ): { success: true; data: Value } | { success: false };
 }
 
 /** `?a=1&b=2` for the values that are set, or an empty string when none are. */
@@ -75,8 +72,6 @@ export interface ApiClientOptions {
   /** Pause used between a "retry" answer and the retry. Injectable so tests need not sleep. */
   wait?: (milliseconds: number) => Promise<void>;
 }
-
-type HttpMethod = 'GET' | 'POST';
 
 function defaultWait(milliseconds: number): Promise<void> {
   return new Promise((resolve) => {
@@ -216,9 +211,12 @@ export function createApiClient(options: ApiClientOptions = {}): ApiClient {
   async function authenticated(
     method: HttpMethod,
     path: string,
-    signal?: AbortSignal,
+    {
+      body,
+      signal,
+    }: { body?: object | undefined; signal?: AbortSignal | undefined } = {},
   ): Promise<Response> {
-    const first = await exchange(method, path, undefined, signal);
+    const first = await exchange(method, path, body, signal);
     if (first.ok) {
       return first;
     }
@@ -227,8 +225,17 @@ export function createApiClient(options: ApiClientOptions = {}): ApiClient {
       throw failure;
     }
     await renewSessionOnce();
-    return expectOk(await exchange(method, path, undefined, signal));
+    return expectOk(await exchange(method, path, body, signal));
   }
+
+  const transport: Transport = {
+    send: authenticated,
+    parse: parsedBody,
+    finish: async (response) => {
+      // Nothing to read (204), but an unread answer keeps its connection open.
+      await readJson(response);
+    },
+  };
 
   return {
     register: async (input) =>
@@ -247,7 +254,7 @@ export function createApiClient(options: ApiClientOptions = {}): ApiClient {
           await authenticated(
             'GET',
             `${apiPaths.searchTracks}${queryString(input)}`,
-            signal,
+            { signal },
           ),
           trackPageResponseSchema,
         )
@@ -258,7 +265,7 @@ export function createApiClient(options: ApiClientOptions = {}): ApiClient {
           await authenticated(
             'GET',
             `${apiPaths.trendingTracks}${queryString(input)}`,
-            signal,
+            { signal },
           ),
           trackPageResponseSchema,
         )
@@ -266,9 +273,10 @@ export function createApiClient(options: ApiClientOptions = {}): ApiClient {
     streamLink: async (trackId, { signal } = {}) =>
       (
         await parsedBody(
-          await authenticated('GET', streamLinkPath(trackId), signal),
+          await authenticated('GET', streamLinkPath(trackId), { signal }),
           streamLinkResponseSchema,
         )
       ).data,
+    ...libraryApi(transport),
   };
 }
