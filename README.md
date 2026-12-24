@@ -72,6 +72,30 @@ Four routes serve the music. All of them need a login; the audio itself is never
 - **Redis memory:** search pages are kept for 6 hours. On a hosted Redis (Upstash) set the eviction policy to `allkeys-lru` so a full database drops old entries instead of refusing writes.
 - **Tests:** `pnpm test:e2e` uses a fake music service, so it never touches the internet. `pnpm --filter @souniqo/api test:live` talks to the real Audius (about 10 requests) and fetches the first kilobyte of a real track. Run it after changing anything in `musicProviders/`.
 
+## Your library (likes, history, playlists)
+
+Everything here needs a login and belongs to one person. Someone else's playlist answers 404, the same as one that does not exist.
+
+| Route                                            | Does                                                                                   |
+| ------------------------------------------------ | -------------------------------------------------------------------------------------- |
+| `PUT` / `DELETE /v1/me/likes/:trackId`           | Like / unlike a song (204, safe to repeat)                                             |
+| `GET /v1/me/likes?cursor=`                       | Liked songs, newest first, 50 a page                                                   |
+| `GET /v1/me/likes/status?trackIds=a,b`           | Which of up to 50 songs are liked (for the hearts on a page)                           |
+| `POST /v1/me/history` `{ trackId }`              | Note that a song started playing (204)                                                 |
+| `GET /v1/me/history?cursor=`                     | Recently played, most recent first, 50 a page                                          |
+| `GET` / `POST /v1/me/playlists`                  | List your playlists / create one `{ name }`                                            |
+| `GET` / `PATCH` / `DELETE /v1/playlists/:id`     | Read (with songs, 50 a page) / rename / delete                                         |
+| `POST /v1/playlists/:id/tracks` `{ trackId }`    | Add a song: 201 added, 200 `added: false` if already there, 404 unknown song, 409 full |
+| `DELETE /v1/playlists/:id/tracks/:trackId`       | Remove a song (204)                                                                    |
+| `PUT /v1/playlists/:id/tracks/:trackId/position` | Move a song `{ position }` (0 is the top; a place past the end means the end)          |
+
+- **Rules:** playlists are private. A song appears once per playlist. A name is trimmed, runs of spaces become one, at most 100 characters, no hidden control characters. At most 100 playlists per person and 1,000 songs per playlist (409 `LIMIT_REACHED`).
+- **History is one row per song** with a play count and the time it last started, not a log of every play (the full log arrives with playback events in Phase 4).
+- **Taken-down songs** stay in your library, marked `isAvailable: false`, so a playlist never silently loses a song.
+- **Limits per IP:** like or unlike 60 a minute, history 200 a minute, playlist changes 60 a minute.
+- **Safe under double clicks and two tabs:** changing one playlist takes a row lock, so positions never get gaps or duplicates; creating a playlist locks the user row so the cap of 100 cannot be beaten by a race.
+- **Tests:** `pnpm test:e2e` covers every route with real Postgres and Redis (including someone else's playlist, the caps and concurrent changes); `pnpm test:integration` checks the tables' rules in the database itself.
+
 ## Database
 
 Prisma 7 with PostgreSQL. The schema is `packages/database/prisma/schema.prisma`; migrations live in `packages/database/prisma/migrations` and are committed. The generated client (`src/generated`) is not committed: `pnpm db:generate` creates it.
@@ -103,17 +127,25 @@ Exceptions, because a tool or the language requires them: React components, clas
 
 ## Using the website
 
-Log in and you get the app: a sidebar on the left (Home, Search, your name and Log out), the player along the top, and the page below. On a phone the sidebar becomes a bar at the bottom with the player just above it. Visitors who are not logged in see only the landing page; any other page sends them to `/login`.
+Log in and you get the app: a sidebar on the left (Home, Search, your Library, your name and Log out), the player along the top, and the page below. On a phone the sidebar becomes a bar at the bottom with the player just above it. Visitors who are not logged in see only the landing page; any other page sends them to `/login`.
 
-| Page            | What it does                                                                                                                                                  |
-| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `/`             | A search box, then "Trending now" as a row of covers. The dropdown narrows it to one of 50 genres.                                                            |
-| `/search?q=...` | Press Enter in the search box to see results as rows. "Load more" adds the next page. The words are in the address, so Back, Forward and sharing a link work. |
+| Page              | What it does                                                                                                                                                  |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `/`               | A search box, then "Trending now" as a row of covers. The dropdown narrows it to one of 50 genres.                                                            |
+| `/search?q=...`   | Press Enter in the search box to see results as rows. "Load more" adds the next page. The words are in the address, so Back, Forward and sharing a link work. |
+| `/library/liked`  | Songs you liked, newest first, with Play and Shuffle.                                                                                                         |
+| `/library/recent` | What you played lately, each song once, with "2 hours ago" and how many times.                                                                                |
+| `/playlists/:id`  | One playlist: cover mosaic, name, "12 songs · 38 min", Play, Shuffle, and a "…" menu to rename or delete it.                                                  |
+| `/library`        | The same list as the sidebar's Library section, as a page. On a phone it is the third tab in the bottom bar.                                                  |
 
 - **Searching:** it runs on Enter or the search key, never while typing. That keeps well inside the limits (30 a minute per IP, 120 an hour per user).
 - **Playing:** press a cover or a row. The rest of that list becomes the queue, so Next and Previous move through it. Pressing the track that is already loaded pauses or resumes it. Music keeps playing while you move between pages, and stops when you log out.
 - **Player:** previous, play or pause, next, a seek bar with both times, and volume (remembered between visits). Media keys, headphone buttons and the lock screen work too.
 - **If something goes wrong:** a list shows the reason and a "Try again" button (the music service is down, you are offline, or you hit a limit and need to wait). A track that was taken down is skipped with a notice; after three in a row the player stops.
+- **Hearts:** every song row has one. It fills at once and goes back, with a notice, if the server refuses. Pressing it several times quickly sends one request at a time, so the last press wins.
+- **The "…" menu on a song:** Add to playlist (your playlists, or "New playlist…", which creates it and adds the song). Inside a playlist it also has Remove, Move up, Move down and Move to top. The change shows at once; if it fails you get a notice and the list reloads to match the server.
+- **Playlists:** the sidebar lists them with their cover mosaic. Delete always asks first and says the songs themselves stay.
+- **Recently played:** the player tells the API once when a song starts (not on resume, not when it retries after an audio error). A failure there never interrupts the music.
 - **Colours:** warm neutrals only (cream, fossil, ash, charcoal, carbon). Edit the tokens at the top of `globals.css` to change them.
 
 ## UI components and styling (apps/web)
