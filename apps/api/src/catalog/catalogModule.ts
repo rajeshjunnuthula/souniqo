@@ -116,5 +116,7 @@ function createProvider(env: Env, store: KeyValueStore): MusicProvider {
       },
     },
   ],
+  // Recommendations are built from the same search and trending pages, and share the cache.
+  exports: [CatalogService, keyValueStoreToken],
 })
 export class CatalogModule {}

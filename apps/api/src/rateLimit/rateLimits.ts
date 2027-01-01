@@ -24,6 +24,8 @@ export const rateLimits = {
   playbackEvents: { limit: 300, ttl: minuteMs },
   /** Creating, renaming, deleting and changing the songs of a playlist (per IP). */
   playlistsWrite: { limit: 60, ttl: minuteMs },
+  /** Recommendations (per IP): one set can cost several calls to the music service. */
+  recommendations: { limit: 30, ttl: minuteMs },
   /**
    * Per logged-in user, whatever the IP. Every distinct search is kept in Redis for a few hours,
    * so a script making endless unique searches could fill it. Far above what a person does.

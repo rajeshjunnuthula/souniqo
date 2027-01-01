@@ -599,6 +599,22 @@ describe('trending', () => {
     expect(t.cacheKeysRead).toEqual(['catalog:trending:v1:all:0:20']);
   });
 
+  it('lets a caller accept an older page, for search and for trending', async () => {
+    const page = { tracks: [], nextCursor: null };
+    const cached = { page, ageMs: 500_000 };
+    const fresh = setup({ cached });
+    await fresh.service.trending({ limit: 20 }, 501);
+    await fresh.service.search({ q: 'x', limit: 20 }, 501);
+    expect(fresh.getTrending).not.toHaveBeenCalled();
+    expect(fresh.searchTracks).not.toHaveBeenCalled();
+
+    const old = setup({ cached });
+    await old.service.trending({ limit: 20 }, 500);
+    await old.service.search({ q: 'x', limit: 20 }, 500);
+    expect(old.getTrending).toHaveBeenCalledTimes(1);
+    expect(old.searchTracks).toHaveBeenCalledTimes(1);
+  });
+
   it('counts a trending page as fresh for 120 seconds, not 60', async () => {
     const page: TrackPage = { tracks: [], nextCursor: null };
     const fresh = setup({ cached: { page, ageMs: 119_000 } });

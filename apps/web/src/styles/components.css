@@ -695,7 +695,8 @@
 }
 
 .track-card__title,
-.track-card__artist {
+.track-card__artist,
+.track-card__note {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -712,6 +713,11 @@
 
 .track-card__artist {
   font-size: var(--font-size-sm);
+  color: var(--color-text-muted);
+}
+
+.track-card__note {
+  font-size: var(--font-size-xs);
   color: var(--color-text-muted);
 }
 

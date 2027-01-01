@@ -10,10 +10,11 @@ import { SearchBox } from '../catalog/searchBox';
 import { usePlayTrack } from '../catalog/usePlayTrack';
 import { TrackCard } from '../music/trackCard';
 import { TrackShelf } from '../music/trackShelf';
+import { MadeForYou } from './madeForYou';
 
 const emptyTrendingMessage = 'Nothing is trending here right now.';
 
-/** What a member sees at the home address: a search box and what is trending. */
+/** What a member sees at the home address: a search box, songs picked for them, and what is trending. */
 export function Discover(): ReactElement {
   const [genre, setGenre] = useState<TrendingGenre | undefined>(undefined);
   const loadPage = useCallback(
@@ -29,6 +30,7 @@ export function Discover(): ReactElement {
     <>
       <h1 className="page-title">Home</h1>
       <SearchBox />
+      <MadeForYou />
       <TrackShelf
         title="Trending now"
         action={<GenreSelect genre={genre} onChange={setGenre} />}
