@@ -125,9 +125,6 @@ export type MovePlaylistTrackRequest = z.infer<
   typeof movePlaylistTrackRequestSchema
 >;
 
-export const recordPlayRequestSchema = z.object({ trackId: z.uuid() });
-export type RecordPlayRequest = z.infer<typeof recordPlayRequestSchema>;
-
 // ---- addresses
 
 export const playlistIdParamSchema = z.object({ playlistId: z.uuid() });

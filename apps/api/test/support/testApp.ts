@@ -38,6 +38,8 @@ export interface TestApp {
 export interface CatalogFakes {
   musicProvider?: MusicProvider;
   keyValueStore?: KeyValueStore;
+  /** What the health check and shutdown talk to; pass one that fails to simulate a Redis outage. */
+  redis?: { ping: () => Promise<unknown>; quit: () => Promise<unknown> };
 }
 
 /**
@@ -59,7 +61,7 @@ export async function createTestApp(
   if (new URL(env.DATABASE_URL).pathname !== `/${testDatabaseName}`) {
     throw new Error(`Refusing to run e2e tests against ${env.DATABASE_URL}`);
   }
-  const redis = {
+  const redis = catalogFakes.redis ?? {
     ping: vi.fn().mockResolvedValue('PONG'),
     quit: vi.fn().mockResolvedValue('OK'),
   };

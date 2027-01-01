@@ -1,7 +1,7 @@
 # SOUNIQO — System Architecture & Engineering Blueprint
 
 **Version:** 3.0  
-**Status:** Approved architecture baseline. Phase 0 is complete (the repository was empty); Phase 1 is approved to start.  
+**Status:** Approved architecture baseline. Phases 0 to 4 are built (sections marked "as built" describe the code); Phase 5 is next and needs approval.  
 **Primary audience:** Claude Code implementation agent and product owner  
 **Product:** Web-based, AI-assisted music discovery and streaming application  
 **Repository strategy:** One TypeScript monorepo (`souniqo`, personal GitHub account)  
@@ -13,12 +13,14 @@
 This document supersedes version 2.0 (written under the earlier working name SonicFlow). The product owner made these decisions on 2026-12-18:
 
 1. **Web only.** The native app (`apps/mobile`, React Native, Expo, Expo build services, secure-storage token handling and the native audio adapter) is removed from scope. Authentication is cookie based. A PWA ("Add to Home Screen") is possible later, and a native app could be added later as `apps/mobile` without restructuring the monorepo.
-2. **No Kafka.** Kafka, topics, consumer groups and the transactional outbox table are removed. Durable playback events live in PostgreSQL (`playbackEvents`), are processed by BullMQ jobs, and a periodic sweeper job re-enqueues any event that was not processed. Old Phase 5 (Kafka) is deleted, so old Phase 6 is now Phase 5 and old Phase 7 is now Phase 6.
+2. **No Kafka.** Kafka, topics, consumer groups and the transactional outbox table are removed. Durable playback events live in PostgreSQL (`playbackEvents`), were first planned to be processed by BullMQ jobs with a sweeper (item 8 replaces that). Old Phase 5 (Kafka) is deleted, so old Phase 6 is now Phase 5 and old Phase 7 is now Phase 6.
 3. **Approved decisions.** Prisma is the approved ORM (ADR-005 is Accepted). Authentication is email + password (Argon2id) with short-lived access tokens and rotating refresh sessions delivered in HttpOnly cookies.
 4. **Hosting.** Web on Vercel (Hobby plan, personal non-commercial use). API and worker run as **one process** on a Google Cloud Always Free e2-micro VM, with a flag to split the worker out later. Render's free web service is the fallback.
 5. **Phase 1 scope narrowed.** Only `apps/web`, `apps/api`, `apps/worker`, `packages/config` and `packages/contracts` are created at first. Other packages are added when a feature first needs them.
 6. **Capacity section made honest** about a single small VM and added latency from India.
 7. **Gemini model ID** is no longer hard-coded; it must be confirmed in Google AI Studio before use.
+8. **Phase 4 without BullMQ (2026-12-24, ADR-022).** A playback event is written to PostgreSQL together with its counters in one transaction, so nothing is left to "process" later. There is no `processedEvents` table, sweeper, queue or playback-session table. Whether a job runner is needed at all is decided in Phase 5.
+9. **Docker is for local development only (2026-12-24, ADR-023).** The API is deployed as plain Node under systemd. There is no Dockerfile.
 
 ---
 
@@ -34,12 +36,12 @@ This document supersedes version 2.0 (written under the earlier working name Son
 | ORM | **Prisma** (approved) | Schema, migrations and typed DB access; CLI and client pinned to the same stable 7.x |
 | Primary database | **PostgreSQL on Neon** | Durable source of truth |
 | Vector search | **pgvector on PostgreSQL** | Later-stage semantic retrieval for recommendations |
-| Cache and job queue | **Redis on Upstash + BullMQ** | Cache, delayed/retryable jobs, event-processing jobs, worker coordination |
+| Cache | **Redis on Upstash** | Cache and the catalog's short-lived data. A job runner (BullMQ or something simpler) is decided in Phase 5, only if a job needs one (ADR-022) |
 | AI | **Gemini API** | Natural-language music discovery and optional recommendation explanations (exact model ID to be confirmed in Google AI Studio before use) |
 | Music catalog/stream | **Audius API** | Search, track metadata, and available playable streams |
 | Web hosting | **Vercel (Hobby)** | Next.js hosting, CDN and CI/CD for personal, non-commercial use |
 | API + worker hosting | **Google Cloud Always Free e2-micro VM** (one process) | NestJS API with the worker running in the same process; Render free web service is the fallback |
-| Containerization | **Docker** | Reproducible local infrastructure (Postgres, Redis) |
+| Local infrastructure | **Docker Compose** (development only) | Postgres and Redis on a developer's machine. Production runs plain Node; there is no Dockerfile (ADR-023) |
 | Source control | **GitHub** | Single source repository, pull requests and CI |
 | Load testing | **k6** | Concurrency, latency and throughput experiments |
 
@@ -49,7 +51,7 @@ This document supersedes version 2.0 (written under the earlier working name Son
 2. Keep the web app, API and worker in one monorepo, but make them independently runnable. The API and worker may run in a single process on small hosting and be split later.
 3. The API and worker share domain logic; do not duplicate business rules.
 4. PostgreSQL is the source of truth. Redis is an acceleration and job-coordination layer, not the only copy of important business data.
-5. Durable events (playback events) are written to PostgreSQL first. BullMQ then performs the background processing. A sweeper job re-enqueues anything not processed, so a Redis outage cannot lose an accepted event.
+5. Durable events (playback events) are written to PostgreSQL, with the counters they feed, in one transaction. Redis is never in that path, so a Redis outage cannot lose or block an accepted event (ADR-022).
 6. Audio bytes must flow directly from the authorized music provider/CDN to the client. Do not proxy audio through NestJS.
 7. Gemini is optional and must never be on the critical path for search fallback, playback URL resolution or playback itself.
 8. Scale based on measured bottlenecks. Architecture should permit horizontal scaling, but do not deploy unnecessary replicas or infrastructure before measurement.
@@ -71,7 +73,7 @@ This document supersedes version 2.0 (written under the earlier working name Son
 | Architecture | Modular NestJS application; worker in the same process initially | Logical separation without premature microservices |
 | Initial deployment | One API+worker process on one e2-micro VM (1 GB RAM) | Add capacity only after measurements |
 
-These are **test goals and planning assumptions**, not a throughput guarantee. The planned host is a very small VM (shared vCPUs, 1 GB RAM), and API and worker share it, so sustained capacity may be well below the profile above. Actual capacity depends on API implementation, database query plans, memory pressure, Neon and Upstash limits, provider rate limits, network conditions and workload mix.
+These are **test goals and planning assumptions**, not a throughput guarantee. The planned host is a very small VM (shared vCPUs, 1 GB RAM), and the API (and a worker, if Phase 5 adds one) shares it, so sustained capacity may be well below the profile above. Actual capacity depends on API implementation, database query plans, memory pressure, Neon and Upstash limits, provider rate limits, network conditions and workload mix.
 
 Latency note: the 250 ms p95 targets in Section 15 describe the API server itself, **measured close to the server**. The VM must be in a US region, so users in India will see roughly 200 ms of extra network round-trip time on every API call. Audio is unaffected because it streams directly from the provider/CDN.
 
@@ -115,8 +117,8 @@ flowchart TB
     CATALOG[Catalog and Search]
     PROVIDERS[Music Provider Adapter]
     LIBRARY[Library, Likes and Playlists]
-    PLAYBACK[Playback Sessions]
-    LISTEN[Listening Event Ingestion]
+    PLAYBACK[Play Links]
+    LISTEN[Playback Events]
     RECO[Recommendation Service]
     AI[Gemini Integration]
   end
@@ -125,12 +127,9 @@ flowchart TB
     PG[(Neon PostgreSQL)]
     VEC[(pgvector extension)]
     REDIS[(Upstash Redis)]
-    BULL[BullMQ Queues]
   end
 
-  subgraph WORKER[Worker processors]
-    EVJOBS[Playback Event Processors]
-    SWEEP[Unprocessed Event Sweeper]
+  subgraph WORKER["Worker skeleton today, jobs planned for Phase 5 only if needed"]
     JOBS[Recommendation Refresh Jobs]
     AIJOBS[AI Intent / Explanation Jobs]
     MAINT[Maintenance Jobs]
@@ -165,16 +164,6 @@ flowchart TB
   PLAYBACK --> PG
   PLAYBACK --> PROVIDERS
   LISTEN --> PG
-  LISTEN --> BULL
-  BULL --> EVJOBS
-  BULL --> SWEEP
-  BULL --> JOBS
-  BULL --> AIJOBS
-  BULL --> MAINT
-  EVJOBS --> PG
-  EVJOBS --> BULL
-  SWEEP --> PG
-  SWEEP --> BULL
   JOBS --> PG
   JOBS --> REDIS
   AIJOBS --> GEMINI
@@ -191,8 +180,8 @@ flowchart TB
 ### Important interpretation
 
 - The boxes inside **NestJS modular backend** are modules in one application, not separate network services.
-- `apps/worker` is a separately runnable process from the same monorepo. It consumes BullMQ jobs and uses the same domain packages and database layer. In the initial deployment the worker processors are **also loaded inside the API process** (flag `RUN_WORKER=true`), because a small free host cannot run two processes comfortably. The same code can later run as a separate process (`apps/worker` with `RUN_WORKER=false` on the API).
-- BullMQ schedules and executes bounded work items. PostgreSQL holds the durable record of what has to be processed.
+- `apps/worker` is a separately runnable process from the same monorepo. **Today it is a skeleton:** it boots, checks that Redis answers and shuts down cleanly, and runs no jobs. If Phase 5 adds background jobs, they may also be loaded inside the API process (a `RUN_WORKER` flag; **not built yet**), because a small free host cannot run two processes comfortably.
+- There is no job queue today. Playback events go straight to PostgreSQL with their counters (ADR-022). If Phase 5 needs background jobs, the runner is chosen then.
 - The web app is deployed on Vercel. The NestJS API is a separate deployment on a different host. Vercel's web security features do not automatically protect a separately hosted API domain, so the API host needs its own TLS, rate limits and observability.
 
 ---
@@ -225,12 +214,11 @@ souniqo/
 │   ├── domain/                      # (later) Framework-independent business use cases
 │   ├── database/                    # (later) Prisma schema, migrations, DB client
 │   ├── music-providers/             # (later) Provider interface and Audius adapter
-│   ├── jobs/                        # (later) BullMQ processors shared by api and worker
+│   ├── jobs/                        # (later, only if Phase 5 adds jobs) processors shared by api and worker
 │   └── shared/                      # (later) Small cross-platform utilities only
 │
 ├── infra/
 │   ├── compose.yaml                 # (P1) Local PostgreSQL (pgvector image) and Redis
-│   ├── docker/                      # Dockerfiles if/when needed
 │   └── deployment/                  # Deployment notes and service configs
 │
 ├── docs/
@@ -266,7 +254,7 @@ souniqo/
 | `packages/domain` *(later)* | Use cases, domain rules, interfaces | Framework-specific controllers or UI |
 | `packages/database` *(later)* | Prisma schema/migrations and shared DB access | Frontend imports |
 | `packages/music-providers` *(later)* | Audius API integration and normalized provider contracts | Frontend-specific response models |
-| `packages/jobs` *(later)* | BullMQ queue definitions and processors used by both the API process (when `RUN_WORKER=true`) and `apps/worker` | Controllers, UI |
+| `packages/jobs` *(later, only if Phase 5 adds jobs)* | Job definitions and processors used by both the API process and `apps/worker` | Controllers, UI |
 | `packages/shared` *(later)* | Pure utilities safe for browser and server | Environment access or server secrets |
 
 ### Shared code policy
@@ -324,11 +312,27 @@ What the code does today, verified in real Chrome (57 checks on desktop and a 39
 | Hearts | `LikeStates` (plain class, no React): one place that knows which songs are liked. A list asks about its songs in batches of 50, however often it re-renders. A press flips the heart at once; requests for one song go out one at a time and the last press wins; if the server refuses, the heart goes back to what the server last confirmed and a notice appears. `reset()` on logout throws away answers to older questions. |
 | Playlists in the sidebar | `PlaylistsStore` (plain class): loads once after login, keeps the list newest change first, and refreshes in place without flicker (a failed refresh keeps showing the old list). Create, rename, delete and add-song report `created`, `renamed`, `deleted`, `added`, `alreadyThere` or `failed` with words for the person. |
 | Library provider | `LibraryProvider` creates both and wires them to login and logout. Hooks read one song's heart (`useLikeState`) or the playlists, so a row re-renders only when its own heart changes. |
-| Recording plays | `PlayerController` calls `onTrackStarted` once when a song actually starts playing (the first `playing` event after the person, Next, Previous or the end of the last song started it). Resume, a restart after an expired link and audio-error recovery do not count. A failure while reporting is swallowed: it never interrupts the music. |
+| Recording plays | `PlayerController` decides when a song has started (the first `playing` event after the person, Next, Previous or the end of the last song started it). Resume, a restart after an expired link and audio-error recovery do not count. Reporting is described in 4.1.3; a failure while reporting is swallowed and never interrupts the music. |
 | Lists | `TrackListLoader` and `useTrackList` are generic over the item, so search, Liked Songs, Recently Played and a playlist share one loader and one view (`TrackListView`: loading shapes, reason with "Try again", empty message, rows, "Load more"). The loader can edit what is on screen (`edit`) and start again (`reload`). |
 | Playlist page | Moves and removes change the screen first (`moveItem`, `removeItem`, pure functions), then call the API; if it fails, a notice appears and the list reloads to match the server. Play and Shuffle use only songs that can still be played. |
 | Menus and dialogs | HeroUI `Dropdown` (with a submenu for Add to playlist), `Modal` for the name, `AlertDialog` for delete, `Toast` for notices. The name is checked with the same schema as the API before it is sent. |
 | Phones | The sidebar's Library section is hidden; Library becomes a third tab in the bottom bar and opens `/library`. Rows show only the cover, title, heart and "…". |
+
+#### 4.1.3 Playback events on the website (slice 4c)
+
+What the code does today, verified in real Chrome against the real API and Audius (24 checks, ADR-022). The pieces are plain classes tested in Node with fakes, like the rest of the player.
+
+| Piece | Behaviour |
+|---|---|
+| `ListenTracker` | Measures how long a song was really heard. Its clock runs only while the audio is playing: pause, buffering (`waiting`) and an audio error stop it. Seeking does not matter, because it measures time and not position. A backwards clock never subtracts, and one listen is capped at the song's length plus a 60-second margin. |
+| How a listen ends | `completed` when the song finishes. `skipped` for Next, Previous or choosing another song. `stopped` for Stop, logout, closing the tab, or a song that broke midway. A song skipped before it ever played sends nothing. Pressing play on the last song after it finished is a new listen. |
+| `PlaybackReporter` and `Outbox` | Every event is first saved in the browser (`localStorage`, key `souniqo.playbackOutbox.v1`), then sent one at a time in order. The outbox holds at most 200 events from the last 7 days; every change re-reads the stored copy, so two tabs do not erase each other's events; if the browser blocks storage it works from memory. Each event carries the id of the account that was logged in. |
+| Retry rules | No answer (offline, server down): retry after 1 s, doubling up to 60 s, and the event stays saved. 429: wait as long as `retryAfter` says (at most a minute, never less than the usual wait). 400 or 404 (the server will never accept it): drop the event so it cannot block the rest. 401 or 403: hold everything until a login or a manual `flush()`. 500: drop the event after 5 tries. The browser coming back online triggers `flush()`. |
+| Whose events | Another person logging in on the same browser never sends the first person's events; they wait, still labelled, until their owner logs in again. Logout ends the current listen as `stopped` first. |
+| Ids | Each event gets a UUID made in the browser (`randomUuid`; on a page that is not a secure context it builds a v4 UUID from `getRandomValues`). The same id is what makes a retry safe. |
+| Wiring | `PlayerProvider` builds the player and reporter, calls `endCurrentListen()` on `pagehide`, and moves the reporter to the new user (or none) when login changes. |
+
+**Known limits.** On `pagehide` the end event is saved in the outbox and a normal send is attempted, with no `keepalive` guarantee; it is sent on the next visit if that fails. A phone that kills a hidden tab without a `pagehide` loses the end of that listen (the play itself still counts, only its listened time is missing). A page restored from the browser's back-forward cache while audio continues has already ended its listen, so the rest of it is not recorded. The wiring in `PlayerProvider` has no unit test (the web tests here render statically); the Chrome run covers it.
 
 ### 4.2 NestJS API
 
@@ -341,19 +345,14 @@ The API is stateless and responsible for:
 - Reading/writing PostgreSQL through domain/repository boundaries.
 - Reading/writing cache keys.
 - Resolving provider stream URLs.
-- Inserting durable listening events and enqueuing their BullMQ jobs.
-- Enqueuing other BullMQ jobs when background work is needed.
+- Recording playback events durably, with their counters, in one transaction (6.3, 8.3).
 - Returning request IDs and consistent errors.
 
 ### 4.3 Worker
 
-The worker runs the BullMQ processors. It is a separate entry point in the monorepo (`apps/worker`), and the same processors can be loaded inside the API process when `RUN_WORKER=true`. It contains:
+`apps/worker` is a separate entry point in the monorepo. **Today it is a skeleton (slice 1):** it boots, pings Redis and shuts down cleanly. It runs no queue and no job, because playback events need no background step (ADR-022).
 
-- Playback event processors and the unprocessed-event sweeper.
-- Processors for recommendation refresh, AI tasks and scheduled maintenance.
-- Bounded concurrency, retries and graceful shutdown.
-
-The API must continue serving normal read/playback requests when the worker is unavailable or Redis is down. Accepted events remain in PostgreSQL until processing recovers.
+Phase 5 decides whether any job (recommendation refresh, provider metadata refresh, AI tasks, maintenance) needs a runner at all. If one does, the choice is made then: BullMQ, a plain timer in the API process, or something else, and that decision gets its own ADR. The API must keep serving normal read and playback requests when the worker is down or Redis is unavailable.
 
 ---
 
@@ -368,8 +367,7 @@ All modules initially live inside one NestJS backend application and use explici
 | `CatalogModule` | Search, track details, trending, metadata cache | `tracks`, provider adapter, Redis |
 | `MusicProvidersModule` | Audius client and normalized provider interface | `MusicProvider`, `AudiusProvider` |
 | `LibraryModule` | Likes, saved tracks and playlists | `playlists`, `playlistTracks`, `userTrackLikes` |
-| `PlaybackModule` | Playback URL resolution and playback sessions | `playbackSessions`, provider adapter |
-| `ListeningEventsModule` | Event validation, idempotency, durable insert, job enqueue | `playbackEvents`, BullMQ |
+| `PlaybackModule` | Playback events (as built, 4b): validation, idempotent durable insert, recently-played and daily counters in one transaction. Play links come from `CatalogModule` (2c) | `playbackEvents`, `userTrackPlays`, `dailyTrackStats` |
 | `RecommendationsModule` | Candidate generation, ranking, cache, vector retrieval later | `userPreferences`, `recommendationItems`, `trackEmbeddings` |
 | `AiModule` | Gemini request orchestration, schemas, rate limits and fallback | Gemini adapter, `aiUsage`, optional response cache |
 | `HealthModule` | Liveness/readiness endpoints | dependency health checks |
@@ -381,10 +379,8 @@ flowchart TD
   HTTP[HTTP Controllers / Guards] --> USECASES[Domain Use Cases]
   USECASES --> REPO[Repository Interfaces]
   USECASES --> MUSIC[Music Provider Interface]
-  USECASES --> JOBPORT[Job Publisher Interface]
   REPO --> DB[PostgreSQL / Prisma implementation]
   MUSIC --> AUD[Audius Adapter]
-  JOBPORT --> REDIS[BullMQ adapter]
   WORKER[Worker processors] --> USECASES
 ```
 
@@ -462,48 +458,43 @@ Rules:
 - A playback session record is app metadata/analytics; it does not itself grant music rights.
 - Respect Audius endpoint behavior and licensing/usage conditions.
 
-### 6.3 Listening event and background processing
+### 6.3 Listening events (as built, slices 4a to 4c)
 
-The player sends events such as `started`, periodic `progress`, `completed` and `skipped`. Do not send progress every second; use a coarse interval only when required by product analytics.
+The player reports two kinds of event: `started` (a song began playing) and `ended` (a listen finished, with its outcome and how many milliseconds were really heard). There are no progress events. A play counts at the start (ADR-022).
 
 ```mermaid
 flowchart TD
-  A[Client player emits event] --> B[POST event with Idempotency-Key]
-  B --> C[Authenticate and validate session ownership]
-  C --> D{Duplicate idempotency key?}
-  D -- Yes --> E[Return previously accepted result]
-  D -- No --> F[Insert playbackEvents row\nunique idempotency key, processedAt NULL]
-  F --> G[Commit transaction]
-  G --> H[Return 202 Accepted]
-  G --> I[Enqueue BullMQ job\njobId = event id]
-  I --> J[Event processor in worker]
-  J --> K[One DB transaction:\ninsert processedEvents row\nupdate dailyTrackStats and preference signals\nset processedAt]
-  K --> L[Enqueue recommendation refresh]
-  L --> M[Recommendation worker updates recommendationItems and Redis cache]
-  S[Sweeper job runs periodically] --> T[Find playbackEvents with processedAt NULL older than threshold]
-  T --> I
+  A[Player: a song starts, or a listen ends] --> B[PlaybackReporter saves the event in the browser outbox first]
+  B --> C[POST /v1/playback/events\none event, with an id made in the browser]
+  C --> D[Logged in? Shape valid? Time window ok? Song known?]
+  D -- No --> X[401 / 400 / 404]
+  D -- Yes --> E[One database transaction]
+  E --> F[Insert into playbackEvents\nON CONFLICT userId,id DO NOTHING]
+  F --> G{New row?}
+  G -- No --> H[200 duplicate: true\nnothing else changes]
+  G -- Yes --> I[started: upsert userTrackPlays\nevery event: upsert dailyTrackStats]
+  I --> J[201 Created]
+  H --> K[Browser removes the event from the outbox]
+  J --> K
 ```
 
 #### Durability and idempotency requirements
 
-- The `playbackEvents` row is the durable record. It is inserted in a PostgreSQL transaction together with its unique idempotency key. The API returns `202 Accepted` once the row is committed.
-- After the commit, the API enqueues a BullMQ job whose **job ID is the event ID**. If Redis is unavailable at that moment, the API still returns success. The event is safe in PostgreSQL and the sweeper will enqueue it later.
-- A periodic **sweeper job** selects events where `processedAt IS NULL` and `receivedAt` is older than a threshold, and re-enqueues them. The sweeper interval and threshold are configuration values. Keep the interval modest (for example every few minutes) because repeating jobs consume Redis commands on a free tier.
-- BullMQ job IDs only deduplicate while the job still exists in Redis, and jobs can be delivered more than once. Therefore **processors must be idempotent in the database**: in a single transaction, insert `(consumerName, eventId)` into `processedEvents` with `ON CONFLICT DO NOTHING`; only when a row was inserted apply the aggregate updates and set `processedAt`.
-- Do not store secrets, signed URLs or unnecessary personal information in job payloads. The payload is the event ID only; the processor loads the row.
+- **One transaction, no queue.** The event row and the counters it feeds are written together. If anything fails, none of it is written and the browser tries again later. There is nothing left "unprocessed", so no sweeper and no `processedEvents` table.
+- **Idempotent by the event's own id.** The browser makes a UUID per event. The primary key is `(userId, id)`; the insert uses `ON CONFLICT DO NOTHING`, and the counters change **only if a row was really inserted**. Sending the same event twice, from a retry or two tabs, changes nothing the second time and answers 200 `{ duplicate: true }`.
+- **Fixed lock order:** the event row, then `userTrackPlays`, then `dailyTrackStats`, so two transactions cannot deadlock.
+- **Redis is never touched.** A Redis outage has no effect on events.
+- **The browser is the safety net.** Unsent events wait in a localStorage outbox (200 events, 7 days) and are retried (4.1.3). The server's time window (at most 5 minutes in the future, at most 7 days old) matches the outbox's 7 days.
 
 #### Where each tool fits
 
-| PostgreSQL | BullMQ + Redis |
+| PostgreSQL | Browser outbox |
 |---|---|
-| Durable record of every accepted event (`playbackEvents`) | Fast dispatch of work items |
-| Idempotency keys and processed-event markers | Retry, delay and backoff policy per job |
-| Source for the sweeper to find unprocessed work | Concurrency control and scheduling |
-| Aggregates (`dailyTrackStats`, preference signals) | Repeating jobs such as the sweeper and maintenance |
+| Durable record of every accepted event (`playbackEvents`) | Holds events until the server confirms them |
+| Counters that change only for a new event (`userTrackPlays`, `dailyTrackStats`) | Retry, backoff and the rule for each failure |
+| The primary key that makes a repeat harmless | Ownership: an event is sent only by the account that made it |
 
-Do not put every API request into a queue. Do not make Redis the only place an accepted event exists.
-
-If measured load later requires a durable streaming broker with replay and multiple independent consumers, revisit the decision through a new ADR. It is not part of the current scope.
+Do not put every API request into a queue. If measured load later shows the two counter upserts are a bottleneck (see 10.3), revisit the decision with a new ADR; a streaming broker is not part of the current scope.
 
 ---
 
@@ -543,11 +534,9 @@ erDiagram
 | `playlists` | `id`, `ownerId`, `name`, timestamps | Index `(ownerId, updatedAt DESC)`. Private only: there is no visibility column (ADR-021) |
 | `playlistTracks` | `playlistId`, `trackId`, `position`, `createdAt` | Primary key `(playlistId, trackId)` (a song once per playlist); unique `(playlistId, position)` that is DEFERRABLE so one statement can renumber several rows; positions run 0, 1, 2 with no gaps; reorder under a row lock |
 | `userTrackLikes` | `userId`, `trackId`, `createdAt` | Composite primary key `(userId, trackId)`; `createdAt` is `timestamptz(3)` (milliseconds, so a page cursor made in JavaScript cannot skip rows); index `(userId, createdAt DESC, trackId DESC)` |
-| `userTrackPlays` | `userId`, `trackId`, `lastPlayedAt`, `playCount` | Composite primary key `(userId, trackId)`: one row per song, updated in place by an atomic upsert (count + 1, the time never moves back). This is "Recently played"; the full log of plays stays `playbackEvents` in Phase 4 |
-| `playbackSessions` | `id`, `userId`, `trackId`, `deviceId`, `startedAt`, `lastProgressAt`, `endedAt`, `status` | Index `(userId, startedAt DESC)` |
-| `playbackEvents` | `id`, `userId`, `sessionId`, `trackId`, `eventType`, `occurredAt`, `receivedAt`, `idempotencyKey`, `processedAt`, `payload` | Unique idempotency key scoped to user/session; `processedAt` is NULL until the event processor finishes; JSONB payload size-limited |
-| `processedEvents` | `consumerName`, `eventId`, `processedAt` | Composite primary key; `consumerName` is the processor/job name (for example `daily-stats`, `preference-signals`); protects each processor from duplicate side effects |
-| `dailyTrackStats` | `trackId`, `statDate`, `playCount`, `completionCount` | Unique `(trackId, statDate)`; atomic upsert aggregation |
+| `userTrackPlays` | `userId`, `trackId`, `lastPlayedAt`, `playCount` | Composite primary key `(userId, trackId)`: one row per song, updated in place by an atomic upsert (count + 1, the time never moves back). This is "Recently played". A `started` event updates it inside the same transaction that stores the event (ADR-022); the full log is `playbackEvents` |
+| `playbackEvents` | Primary key `(userId, id)`; `trackId`, `type` (`started` or `ended`), `outcome` and `listenedMs` (only on `ended`), `occurredAt`, `receivedAt` | `id` is made in the browser, so a repeat cannot insert twice. Enums `playbackEventType` and `playbackOutcome`; a CHECK (`playbackEvents_shape_check`) says an `ended` event has an outcome and a listened time and a `started` event has neither. `timestamptz(3)`. Index `(userId, occurredAt DESC)`. The user is deleted with CASCADE; a song that has events cannot be deleted (RESTRICT) |
+| `dailyTrackStats` | Primary key `(trackId, statDate)`; `playCount`, `completionCount`, `skipCount`, `listenedMs` (BIGINT) | One row per song per UTC day, changed by an atomic upsert in the same transaction as the event. A CHECK (`dailyTrackStats_counts_check`) keeps counts from going negative. Index `(statDate, playCount DESC)` for trending. Derived data: the track FK is CASCADE |
 | `userPreferences` | `userId`, `preferredGenres`, `preferredArtists`, `updatedAt` | Initial preference signals; JSONB acceptable until query patterns justify normalization |
 | `recommendationItems` | `userId`, `trackId`, `score`, `reasonCode`, `source`, `generatedAt`, `expiresAt` | Index `(userId, generatedAt DESC)`; do not store only opaque AI prose |
 | `trackEmbeddings` | `trackId`, `embedding`, `model`, `generatedAt` | Optional pgvector table; only metadata-derived embeddings unless rights permit more |
@@ -560,10 +549,7 @@ erDiagram
 - `playlists(ownerId, updatedAt DESC)`.
 - `playlistTracks(playlistId, position)`.
 - `userTrackLikes(userId, createdAt DESC)`.
-- `playbackSessions(userId, startedAt DESC)`.
-- `playbackEvents(userId, occurredAt DESC)`.
-- Unique `(userId, idempotencyKey)` or `(sessionId, idempotencyKey)` depending on the endpoint's idempotency scope.
-- `playbackEvents(receivedAt)` partial index `WHERE processedAt IS NULL`, used by the sweeper.
+- `playbackEvents(userId, occurredAt DESC)`; its primary key `(userId, id)` is the idempotency rule.
 - `dailyTrackStats(statDate, playCount DESC)` if used by trending queries.
 - `recommendationItems(userId, generatedAt DESC)`.
 
@@ -573,7 +559,7 @@ Indexes must be justified by real query predicates, joins or sorts. Every index 
 
 - Use a pooled Neon connection string for runtime traffic. Use a direct connection where migration tooling or session-level features require it.
 - Keep pool sizes bounded. Calculate total possible connections as `API processes × per-process pool + separate worker processes × per-process pool`. With the single-process deployment there is one pool.
-- Use transactions for playlist reorder, session refresh rotation, inserting a playback event, and each event-processor run (dedupe row + aggregate update + `processedAt`).
+- Use transactions for playlist reorder, session refresh rotation, and recording a playback event (the event, the recently-played row and the daily counters together).
 - Use parameterized queries; never concatenate untrusted user input into SQL.
 - Prefer keyset pagination for long listening history, using `(occurredAt, id)` cursor pairs.
 - Do not compute trending or recommendations by scanning raw listening events on every homepage request.
@@ -622,10 +608,8 @@ All public backend endpoints use `/v1`. Use OpenAPI generation from NestJS or sh
 | `GET` | `/v1/tracks/trending?genre=&limit=&cursor=` | Trending tracks, optional genre (built, 2c) |
 | `GET` | `/v1/tracks/:trackId` | Track details (built, 2c) |
 | `GET` | `/v1/tracks/:trackId/stream` | A fresh play link `{ url, expiresAt }` as JSON, never stored (built, 2c; replaces the "resolve a URL" step until playback sessions arrive in Phase 4) |
-| `POST` | `/v1/playback/sessions` | Create playback session and resolve playable URL |
-| `POST` | `/v1/playback/sessions/:sessionId/events` | Submit started/progress/completed/skipped event |
-| `POST` | `/v1/playback/sessions/:sessionId/stop` | Mark session stopped |
-| `GET` | `/v1/me/history?cursor=` | Recently played, one row per song (built, 3b). `POST /v1/me/history` notes a start (204) |
+| `POST` | `/v1/playback/events` | Report a song started or a listen ended (built, 4b; see 8.3). There are no playback sessions (ADR-022) |
+| `GET` | `/v1/me/history?cursor=` | Recently played, one row per song (built, 3b). Plays are recorded by `POST /v1/playback/events` (4b) |
 
 ### 8.1 Catalog as built (slice 2c)
 
@@ -676,9 +660,24 @@ What the code does today, verified by API tests against real Postgres and Redis 
 | Paging | Likes and history page by the keyset `(time, trackId)`; a playlist pages by position. A cursor is an opaque string; a damaged one is 400. A page never repeats or skips a row while the list changes underneath it. |
 | Concurrency | A change to one playlist takes `SELECT ... FOR UPDATE` on its row, so two tabs cannot leave gaps or duplicates in `position`. Creating a playlist takes `FOR NO KEY UPDATE` on the user row, so two creates cannot both pass the cap of 100. |
 | Liked and played songs | Stored by track id. A song that was taken down stays in the list with `isAvailable: false` (the website greys it out and will not play it). |
-| History | `POST /v1/me/history` is one atomic upsert: the count goes up by one and `lastPlayedAt` never moves back. 204 with no body. |
-| Rate limits | Per IP, in memory like the others: like and unlike 60 a minute, history 200 a minute, playlist changes 60 a minute. |
+| History | A `started` playback event updates it with one atomic upsert: the count goes up by one and `lastPlayedAt` never moves back. (The earlier `POST /v1/me/history` was removed in 4c.) |
+| Rate limits | Per IP, in memory like the others: like and unlike 60 a minute, playlist changes 60 a minute. (Plays are recorded by `POST /v1/playback/events`, 8.3.) |
 | Errors | 400 `VALIDATION_ERROR`, 401, 404 `NOT_FOUND`, 409 `LIMIT_REACHED`, 429 `RATE_LIMITED`, 503 `SERVICE_UNAVAILABLE`. |
+
+### 8.3 Playback events as built (slices 4a to 4c)
+
+What the code does today, verified by API tests against real Postgres and Redis, a real run through the web proxy with a real Audius song, and in real Chrome (ADR-022).
+
+| Piece | Behaviour |
+|---|---|
+| Where it lives | `apps/api/src/playback/` (controller, service, store with the SQL, and pure rules in `playbackEvent.ts`). Shapes and limits are in `packages/contracts/src/playback.ts`, shared with the website. |
+| Request | `POST /v1/playback/events`, login required, one event per call. `started { eventId, trackId, occurredAt }` or `ended { eventId, trackId, occurredAt, outcome: completed \| skipped \| stopped, listenedMs }`. The shapes are strict: an unknown field is a 400. |
+| Answers | 201 new event. 200 `{ duplicate: true }` already received. 400 `VALIDATION_ERROR`. 401. 404 unknown song. 429 `RATE_LIMITED`. 503 `SERVICE_UNAVAILABLE`. |
+| Time rules | `occurredAt` at most 5 minutes in the future and at most 7 days old. `listenedMs` at most the song's length plus 60 seconds (the shape itself allows at most 24 hours). |
+| One transaction | Insert the event (`ON CONFLICT ("userId","id") DO NOTHING`). Only if it was new: upsert `userTrackPlays` (for `started`; the count goes up by one and the time uses `GREATEST`, so it never moves back; shared with the library through `recordPlayRow`) and upsert `dailyTrackStats` for the UTC date of `occurredAt` (plays on `started`; completions, skips and listened time on `ended`). |
+| Ownership | The user id comes from the login, never from the body. A repeat of another person's event id is a different row, because the key includes the user. |
+| Rate limit | 300 a minute per IP, in memory like the others. |
+| Redis | Not used. |
 
 ### Recommendations and AI
 
@@ -727,27 +726,27 @@ Use `400` invalid input, `401` unauthenticated, `403` forbidden, `404` missing, 
 
 - Every list endpoint has a bounded `limit` and cursor/page strategy.
 - Validate all incoming DTOs and provider/LLM output.
-- Require `Idempotency-Key` for event ingestion and operations where duplicate execution has side effects.
+- Operations where duplicate execution has side effects must be safe to repeat. Playback events are idempotent by an id the browser puts in the body (8.3), not by an `Idempotency-Key` header.
 - Enforce ownership through authenticated identity in database predicates, not a user ID trusted from the request body.
 - Set request timeout budgets for external providers and AI calls.
 - Include `requestId` in logs and error responses.
 
 ---
 
-## 9. Redis and BullMQ design
+## 9. Redis design (and background jobs)
 
 ### 9.1 Redis usage
 
 Redis is used for:
 
 - Cache-aside reads for track metadata, search, trending and recommendation results.
-- BullMQ job state and coordination.
 - Short-lived locks for expensive refreshes where needed.
-- Rate-limit counters if the chosen rate-limit implementation uses Redis.
+- Rate-limit counters if the chosen rate-limit implementation uses Redis (today they are in memory).
+- Job state, only if Phase 5 adopts a Redis-based job runner.
 
 Redis is **not** the source of truth for accounts, playlists, likes, accepted listening events or durable recommendation records.
 
-On the Upstash free tier, watch the command quota. BullMQ polls Redis frequently, and repeating jobs add more commands. Keep worker concurrency, polling settings and repeat intervals deliberately small, and verify Upstash's current limits before relying on the free tier.
+On the Upstash free tier, watch the command quota and verify Upstash's current limits before relying on it. A queue library that polls Redis would add commands, which is one reason Phase 5 decides whether a job runner is needed at all. Set the eviction policy to `allkeys-lru` so a full database drops old entries instead of refusing writes.
 
 ### 9.2 Cache keys and starting TTLs
 
@@ -761,49 +760,55 @@ On the Upstash free tier, watch the command quota. BullMQ polls Redis frequently
 
 These are starting values, not universal settings. Tune them from observed provider latency, data freshness requirements and cache hit ratio.
 
-### 9.3 BullMQ queues
+### 9.3 Background jobs (none built; decided in Phase 5)
 
-| Queue | Example jobs | Retry policy |
+Phase 4 needs no background job (ADR-022). Phase 5 decides whether any of the jobs below needs a runner, and which one. The rule: a job gets a queue only if it cannot run inside the request that causes it and a plain timer in the API process is not enough. A candidate list, not a design:
+
+| Possible job | Why it might need a runner | Retry policy if built |
 |---|---|---|
-| `playback-event-jobs` | `process-playback-event` (job ID = event ID), `sweep-unprocessed-events` (repeating) | Bounded exponential backoff + jitter; processors idempotent in the database |
-| `recommendation-jobs` | `refresh-user-recommendations`, `rebuild-candidate-list` | Bounded exponential backoff + jitter |
-| `ai-jobs` | `parse-music-intent`, `explain-recommendations` | Small retry count; rate limit; no retry on invalid input |
-| `maintenance-jobs` | `expire-stale-sessions`, `cleanup-ai-cache`, `compact-old-data` | Bounded retry; alert on repeated failure |
-| `provider-sync-jobs` | `refresh-track-metadata` | Respect provider 429/Retry-After; bounded retries |
+| `refresh-user-recommendations` | Ranking can take time and should not block a request | Bounded exponential backoff with jitter |
+| `parse-music-intent`, `explain-recommendations` (Gemini) | Slow and rate-limited | Small retry count; no retry on invalid input |
+| `refresh-track-metadata` | Must respect Audius 429 and `Retry-After` | Bounded retries |
+| Maintenance (cleanup, compaction) | Scheduled, not request-driven | Bounded retry; alert on repeated failure |
 
-Use stable job IDs where possible, but still make processors idempotent. Configure job retention/removal policies to prevent unbounded Redis memory growth.
+Whatever is chosen: keep processors idempotent in the database, set retention so Redis memory cannot grow without bound, and record the choice as an ADR.
 
 ### 9.4 Failure behavior
 
-- Redis cache unavailable: use a bounded database/provider fallback; do not create an unbounded retry storm.
-- BullMQ unavailable when an event is accepted: the event is already committed in PostgreSQL; do not claim the job is queued, and let the sweeper enqueue it after Redis returns.
-- Redis returns: the sweeper re-enqueues unprocessed events and eligible jobs resume.
-- Add bounded connection timeouts and exponential backoff with jitter.
+- Redis cache unavailable: use a bounded database/provider fallback; do not create an unbounded retry storm. The catalog already behaves this way.
+- Playback events are not affected by Redis at all (6.3).
 
 ---
 
-## 10. Playback event processing
+## 10. Playback event processing (as built)
 
-This section replaces the earlier event-streaming design. Event flow, guarantees and rollout are defined here; the flow diagram is in Section 6.3.
+This section replaces the earlier BullMQ design (ADR-022). The flow diagram is in 6.3; the API is in 8.3.
 
 ### 10.1 Processing steps
 
-1. The API inserts a `playbackEvents` row (with its idempotency key) and commits.
-2. The API enqueues `process-playback-event` with job ID = event ID. A failed enqueue is logged and counted, not surfaced as an API error.
-3. The processor runs one transaction: insert into `processedEvents` (`ON CONFLICT DO NOTHING`); if a row was inserted, update `dailyTrackStats` and preference signals atomically and set `playbackEvents.processedAt`.
-4. If preference thresholds are crossed, the processor enqueues `refresh-user-recommendations`.
-5. The `sweep-unprocessed-events` repeating job re-enqueues events with `processedAt IS NULL` older than a threshold.
+1. The browser sends one event (`started` or `ended`) with an id it made.
+2. The API checks login, shape, time window, that the song exists, and (for `ended`) that `listenedMs` fits the song.
+3. One transaction: insert the event with `ON CONFLICT DO NOTHING`; if a row was inserted, upsert `userTrackPlays` (for `started`) and `dailyTrackStats`, in that lock order.
+4. The API answers 201, or 200 `{ duplicate: true }` when nothing was inserted.
+5. The browser deletes the event from its outbox on any answer that settles it.
 
 ### 10.2 Guarantees
 
-- **At-least-once processing, exactly-once effects.** Jobs may run more than once; the `processedEvents` marker and atomic upserts ensure aggregates change once per event.
-- **Order is not guaranteed.** Aggregates must be commutative (counters), or processors must tolerate out-of-order events.
-- **Poison events.** After bounded retries a job fails visibly (failed-job set and alert). The `playbackEvents` row stays unprocessed, so the failure is also visible in the unprocessed-event backlog metric. The sweeper must cap total attempts per event or back off, to avoid an endless loop on a permanently bad event. Record the failure reason without storing secrets.
-- **Event schema versioning.** Event types carry a version (for example `playback.completed.v1`). Processors handle supported versions or reject with an observable error.
+- **Exactly-once effects, even with retries.** The event's primary key decides whether the counters change. Tested at three levels: database constraints (integration), API (e2e, including two requests at once) and real Chrome.
+- **A failed write changes nothing.** The event and the counters are one transaction, so a half-recorded play is impossible.
+- **No ordering needed.** The counters are sums, so events may arrive in any order, and `userTrackPlays.lastPlayedAt` never moves back.
+- **A bad event cannot jam anything.** The server answers it with a 4xx and the browser drops it; a server error is retried a bounded number of times.
+- **An event can be lost only if the browser loses it** (storage cleared, a hidden tab killed on a phone, 7 days offline). That is accepted for listening statistics, and it is why the outbox exists.
 
-### 10.3 Rollout
+### 10.3 Limits and when to revisit
 
-Implement and test with local Postgres and Redis in Docker. No separate broker is needed locally or in production.
+- Every event takes a row lock on that song's daily row until commit, so many simultaneous plays of one hit song queue up behind each other. This has **not** been load-tested; measure it in Phase 6. If it shows, options are batching the counters or moving them to a job (a new ADR).
+- `playbackEvents` grows by two rows per listen. Retention or partitioning is not needed yet; decide from real size.
+- Listened time is reported by the browser, so it can be forged. The server only bounds it (the song's length plus 60 seconds). These numbers are statistics and recommendation signals, not money.
+
+### 10.4 Rollout
+
+Implemented and tested with local Postgres and Redis in Docker (development only). No separate broker or queue is needed locally or in production.
 
 ---
 
@@ -819,7 +824,7 @@ Gemini augments discovery; it does not determine whether a track exists or is pl
 4. Score candidates with deterministic weighted ranking.
 5. Persist a bounded recommendation set in PostgreSQL.
 6. Cache the result in Redis.
-7. Refresh asynchronously using BullMQ when preference thresholds are crossed or a scheduled refresh is due.
+7. Refresh when preference thresholds are crossed or a scheduled refresh is due. Whether that needs a job runner is decided in Phase 5 (9.3).
 
 Example conceptual score:
 
@@ -900,10 +905,11 @@ The in-memory rate limiter is per process. It is correct while the API runs as o
 | Audius stream URL unavailable | Mark track unavailable and let user select another track; no endless retries |
 | Gemini unavailable or rate-limited | Use deterministic recommendation/search fallback |
 | Redis cache unavailable | Bounded PostgreSQL/provider fallback; avoid retry storm |
-| Redis/BullMQ unavailable when an event arrives | Event is committed in PostgreSQL and the API returns success; the sweeper enqueues it when Redis returns |
-| Worker crashes (or the shared process restarts) | Unfinished jobs are retried by BullMQ; anything missed is found by the sweeper via `processedAt IS NULL` |
-| Duplicate job delivery | Processor deduplicates by `consumerName + eventId` in the same transaction as the side effects |
-| Permanently failing event | Bounded retries, visible failed job and backlog metric; no endless loop |
+| Redis unavailable when an event arrives | No effect: events never touch Redis |
+| API unreachable or down when an event is sent | The event waits in the browser outbox and is retried with backoff (1 s up to 60 s); 200 events and 7 days are kept |
+| The same event delivered twice (retry, two tabs) | The primary key `(userId, id)` makes the second insert do nothing; counters change once; answer 200 `duplicate` |
+| Permanently bad event | The server answers 400 or 404 and the browser drops it; a 500 is dropped after 5 tries; nothing blocks the rest of the queue |
+| Many plays of one hit song at once | They serialize on that song's daily row; not yet measured (10.3) |
 | PostgreSQL unavailable | Return controlled 503 for data-dependent actions; never pretend a write succeeded |
 | Slow third-party provider | Timeout, bounded retry, circuit breaker and cached fallback |
 | VM memory pressure | Bounded concurrency and heap size; restart policy; health checks; see Section 14.4 |
@@ -921,9 +927,9 @@ flowchart TB
   USERS[Web users]
   USERS --> VERCEL[Vercel Project\napps/web - Next.js]
   USERS --> APIHOST[API domain / HTTPS edge]
-  APIHOST --> VM[Google Cloud e2-micro VM\nNestJS API + worker in one process]
+  APIHOST --> VM[Google Cloud e2-micro VM\nNestJS API as plain Node under systemd]
   VM --> NEON[(Neon PostgreSQL)]
-  VM --> UPSTASH[(Upstash Redis + BullMQ)]
+  VM --> UPSTASH[(Upstash Redis cache)]
   VM --> AUDIUS[Audius API]
   VM --> GEMINI[Gemini API]
   USERS -. audio stream direct .-> CDN[Audius audio CDN]
@@ -934,11 +940,11 @@ flowchart TB
 | Component | Deployment | Notes |
 |---|---|---|
 | Next.js web | Vercel (Hobby), root `apps/web` | Hobby is for personal, non-commercial use. Separate Vercel project linked to the monorepo; use Turborepo-aware build commands |
-| NestJS API + worker | Google Cloud Always Free e2-micro VM, one process | `RUN_WORKER=true` loads the processors inside the API process. Split into a second process later by setting `RUN_WORKER=false` on the API and running `apps/worker` |
-| API fallback | Render free web service | Sleeps after about 15 minutes idle; Render has no free background-worker service, so the worker must stay inside the API process there too |
+| NestJS API (+ worker if Phase 5 adds jobs) | Google Cloud Always Free e2-micro VM, one process, plain Node under systemd | No Docker (ADR-023). Built in CI, never on the 1 GB VM. A `RUN_WORKER` flag (not built yet) would load job processors inside the API process, and could later split them into `apps/worker` |
+| API fallback | Render free web service | Sleeps after about 15 minutes idle; Render has no free background-worker service, so a worker, if one exists, must stay inside the API process there too |
 | PostgreSQL | Neon free tier | Pooled runtime connection; direct connection for migration tasks when needed |
-| Redis | Upstash free tier | Shared by BullMQ and cache; separate key prefixes and retention policies; watch the command quota |
-| Local development | Docker Compose | Postgres (`pgvector/pgvector:pg17`) and Redis |
+| Redis | Upstash free tier | Cache today (and job state only if Phase 5 adopts a Redis-based runner); eviction `allkeys-lru`; watch the command quota |
+| Local development | Docker Compose (`infra/compose.yaml`) | Postgres (`pgvector/pgvector:pg17`) and Redis. Development only |
 
 ### 14.3 Free-tier caveat
 
@@ -953,17 +959,27 @@ Google Cloud Always Free e2-micro, as understood on 2026-12-18 (verify on Google
 - The API must be served over **HTTPS** (a browser will not allow the HTTPS website to call a plain-HTTP API). This needs a domain name with a certificate, or an equivalent tunnel/proxy; confirm the approach at deploy time.
 - You operate the server: OS updates, process supervision (restart on crash/reboot), logs, a swap file as a memory safety net.
 
-Neon and Upstash free tiers have storage, compute and command limits. BullMQ's polling can consume the Upstash quota quickly; measure before relying on it.
+Neon and Upstash free tiers have storage, compute and command limits; measure before relying on them. The e2-micro figures above (1 GB, shared vCPUs) come from third-party sources, so confirm them on Google's own page, or by measuring on a real VM, in Phase 6.
 
 If the VM proves too painful or too small, fall back to Render's free web service (accepting cold starts) or a low-cost always-on host. Any paid hosting must be approved explicitly (ADR-012).
 
-### 14.4 Single-process mode on a small VM
+### 14.4 Running on a small VM (plain Node, no Docker)
 
-- One Node process runs the HTTP API and the BullMQ processors (`RUN_WORKER=true`). Keep processor concurrency low.
-- Set an explicit Node heap limit appropriate for 1 GB total RAM, add a swap file, and run under a process supervisor that restarts on crash and on reboot.
+- **Plain Node under systemd** (ADR-023): a unit file with `Restart=always`, started on boot. The build happens elsewhere (CI or a laptop); the VM receives the built output and installs production dependencies only. **Never run `pnpm build` or `prisma generate` on the 1 GB VM.**
+- One Node process runs the HTTP API. If Phase 5 adds jobs, the processors can live in the same process (keep concurrency low).
+- Start Node with `--max-old-space-size=256` (see the measurements below), add a swap file as a safety net, and set a systemd memory limit so the kernel never kills something else first.
 - Do not run Postgres, Redis or the web app on the VM. They live on Neon, Upstash and Vercel.
-- Graceful shutdown must stop accepting HTTP requests, finish or release in-flight jobs, and close the DB and Redis connections.
-- The same code must still be able to run as two processes; do not make the API depend on being in the same process as the worker.
+- Graceful shutdown must stop accepting HTTP requests, let in-flight requests finish, and close the DB and Redis connections. The same code must still be able to run as two processes.
+
+**What the API needed in memory (measured 2026-12-24).** Plain Node 26 on an Apple-silicon Mac against the local test database, with a load script of about 79,500 requests and 0 errors. This is **not** a measurement of the e2-micro: the VM has a different CPU, much less memory and shared vCPUs, so repeat it on the real VM in Phase 6.
+
+| Moment | Default Node | `--max-old-space-size=256` |
+|---|---|---|
+| Idle, just started | 165 MB | 153 MB |
+| Peak under heavy load plus a burst of logins | 448 MB | 319 MB |
+| Requests per second (this Mac, not the VM) | about 2,650 | about 2,650 |
+
+Other figures: after the load stopped the process settled at 250 to 268 MB; each Argon2id login (19 MiB of memory) adds about 50 to 60 MB while it runs, so a burst of logins is the main memory risk (the rate limit on login and registration protects it); the worker skeleton idles at about 93 MB; a bare Node process is about 12 MB. Capping the heap trades a little garbage-collection time for a lower peak, which is the right trade on 1 GB. Docker would add its own daemon and a container layer on top of this, which is the reason it is left out (ADR-023).
 
 ### 14.5 Vercel monorepo configuration
 
@@ -989,7 +1005,7 @@ Use separate values for `development`, `preview/staging` and `production`:
 - `DATABASE_URL` — pooled PostgreSQL runtime URL.
 - `DIRECT_URL` — direct URL for migration tooling if needed.
 - `REDIS_URL` — Upstash or local Redis.
-- `RUN_WORKER` — `true` to load the BullMQ processors inside the API process; `false` when a separate worker process is used.
+- `RUN_WORKER` — **planned, not built.** Would load job processors inside the API process; it appears only if Phase 5 adds jobs.
 - `JWT_ACCESS_SECRET` — server-only access token secret (at least 32 characters; the app rejects the placeholder).
 - `JWT_ACCESS_SECRET` is the only token secret: refresh tokens are opaque random values stored as hashes (see 12.1).
 - `API_URL` — web server only: where `/api/*` is forwarded. `WEB_ORIGIN` — the exact website origin the API accepts. `TRUST_PROXY_HOPS`, `RATE_LIMIT_ENABLED` — see 12.1.
@@ -1018,7 +1034,7 @@ Use separate values for `development`, `preview/staging` and `production`:
 ### 15.2 Worker scaling
 
 - Run the worker in a separate process before adding more API replicas, if background work competes with request handling.
-- Tune BullMQ concurrency based on job duration, database pool usage, Redis command usage and external API rate limits.
+- If a job runner exists, tune its concurrency based on job duration, database pool usage, Redis command usage and external API rate limits.
 - Keep all processors idempotent and graceful-shutdown capable.
 
 ### 15.3 Database scaling
@@ -1066,9 +1082,9 @@ Instrument:
 
 **API:** request count, route, status, p50/p95/p99 latency, error rate, rate-limit count, event-loop delay.  
 **PostgreSQL:** pool active/idle/waiting, query duration, slow query count, transaction failures, storage.  
-**Redis/BullMQ:** memory, command count and latency, queue depth, oldest job age, completed/failed/retried jobs.  
-**Event pipeline:** count and age of `playbackEvents` with `processedAt IS NULL`, sweeper re-enqueue count, failed event jobs.  
-**Workers:** job duration, throughput, failure reason.  
+**Redis:** memory, command count and latency, cache hit ratio.  
+**Event pipeline:** events accepted per minute, share of 200 duplicates against 201 new, 400 and 404 rejections, 429s, transaction duration, `playbackEvents` row count.  
+**Jobs (only if a runner exists):** queue depth, oldest job age, duration, failure reason.  
 **Host:** VM memory use and swap, CPU, process restarts.  
 **Providers:** Audius request latency, 429/5xx/timeouts, stream resolution failure ratio, Gemini request latency/429/5xx.  
 **Client:** playback start success and buffering/error rate where measurable.
@@ -1079,7 +1095,7 @@ Provide:
 
 - `GET /health/live` — process liveness only.
 - `GET /health/ready` — readiness for dependencies required to serve core API traffic.
-- Worker health/status through the same health endpoints when running in the shared process, or through host health checks or a private metrics endpoint when separate; do not expose internal diagnostics publicly without protection.
+- If a worker exists: its health through the same endpoints when it runs in the shared process, or through host health checks or a private metrics endpoint when separate; do not expose internal diagnostics publicly without protection.
 
 ---
 
@@ -1125,19 +1141,20 @@ Claude Code must implement this project in small approved phases and must inspec
 
 **Exit gate:** Data integrity and authorization tests pass.
 
-### Phase 4 — Playback events and BullMQ
+### Phase 4 — Playback events — **Complete** (slices 4a to 4d; see ADR-022)
 
-- Implement playback sessions and event ingestion with idempotency keys.
-- Add `playbackEvents.processedAt`, `processedEvents` and the partial index.
-- Add BullMQ for event processing (job ID = event ID), the unprocessed-event sweeper, and discrete jobs (recommendation refresh, provider metadata refresh, AI tasks, maintenance).
-- Add retry/backoff, job retention and failed-job inspection.
-- Implement `RUN_WORKER` so processors can run inside the API process or in `apps/worker`.
-- Demonstrate retry, duplicate delivery, worker crash and Redis outage recovery tests.
+Built without BullMQ (decided 2026-12-24; the first plan had BullMQ, a sweeper and playback sessions):
 
-**Exit gate:** API stays responsive; repeated requests and replayed jobs do not duplicate business side effects; events accepted during a Redis outage are processed after Redis returns; aggregates never double-count.
+- 4a: `playbackEvents` and `dailyTrackStats` tables with their CHECK rules and indexes (integration tests 45 to 83).
+- 4b: `POST /v1/playback/events`, idempotent, one transaction, rules for time and listened time (API unit and e2e tests; mutation-checked).
+- 4c: the website measures listened time, keeps an outbox in the browser, retries and respects account ownership; the old `POST /v1/me/history` is removed.
+- 4d: this documentation and ADR-022 and ADR-023.
+
+**Exit gate (revised):** the API stays responsive (a 79,500-request run with no errors); repeated and replayed events never change a counter twice (database, API and Chrome tests); events sent while the network or the API is down arrive afterwards (real Chrome). **Not tested:** many simultaneous plays of one song (10.3), and the e2-micro itself.
 
 ### Phase 5 — Recommendations, Gemini and pgvector
 
+- Decide whether any background job needs a runner at all, and which (9.3, ADR-022).
 - Implement deterministic recommendations first.
 - Confirm the Gemini model ID and free-tier limits in Google AI Studio; add intent parsing with strict schema validation and user quotas.
 - Add fallback behavior when Gemini fails.
@@ -1148,12 +1165,12 @@ Claude Code must implement this project in small approved phases and must inspec
 ### Phase 6 — Deployment, observability and load tests
 
 - Deploy Next.js to Vercel from the monorepo.
-- Set up the Google Cloud e2-micro VM (budget alert first), HTTPS for the API, process supervision and swap; deploy the API with the worker in the same process. Fall back to Render's free web service if needed.
+- Set up the Google Cloud e2-micro VM (budget alert first), HTTPS for the API, process supervision and swap; deploy the API as plain Node under systemd (no Docker, ADR-023), built in CI and never on the VM; measure its memory on the real VM. Fall back to Render's free web service if needed.
 - Configure Neon and Upstash; re-check current free-tier limits.
 - Add CI checks and deployment gates.
 - Add k6 load tests for the expected traffic profile and the 1,000 virtual-user stress scenario, run from a location near the server and, separately, from a location representative of real users.
 - Test Redis and provider failure, process crashes, memory pressure and DB pool pressure.
-- Publish p50/p95/p99, error rate, queue lag, backlog and connection metrics.
+- Publish p50/p95/p99, error rate, memory, queue lag and backlog (if a job runner exists) and connection metrics.
 
 **Exit gate:** A written performance report records environment, test scripts, actual results, bottlenecks, fixes and remaining limitations. Do not claim “supports 1,000 concurrent users” unless the relevant test passes on the deployed infrastructure.
 
@@ -1178,25 +1195,25 @@ TECH STACK (approved baseline):
 - pnpm Workspaces + Turborepo monorepo
 - NestJS + TypeScript backend
 - Neon PostgreSQL + Prisma (pinned stable 7.x, CLI and client same version) + pgvector (later)
-- Upstash Redis + BullMQ
+- Upstash Redis (cache; a job runner is decided in Phase 5)
 - Gemini API (model ID confirmed in Google AI Studio before use)
 - Audius API
 - Vercel for web hosting
-- Google Cloud e2-micro VM for API + worker in one process (Render free web service as fallback)
-- Docker for local infrastructure (Postgres, Redis)
+- Google Cloud e2-micro VM for the API as plain Node under systemd (Render free web service as fallback)
+- Docker Compose for local infrastructure only (Postgres, Redis); no Dockerfile
 - GitHub for source control
 
 MANDATORY ARCHITECTURE RULES:
 1. One monorepo; apps/web, apps/api and apps/worker are separate workspaces.
 2. Start with a modular monolith, not microservices.
 3. API and worker share domain packages, database package, contracts and provider adapters.
-   They may run in one process (RUN_WORKER=true) or two.
+   If Phase 5 adds jobs they may run in one process or two.
 4. PostgreSQL is the source of truth.
-5. Redis is cache and BullMQ coordination, not the only durable copy of business events.
-6. Accepted playback events are written to PostgreSQL first (playbackEvents with an
-   idempotency key). BullMQ jobs process them; a sweeper re-enqueues events whose
-   processedAt is NULL. Do not introduce a streaming broker without a new ADR.
-7. Event processors must be idempotent in the database (processedEvents) and tolerate
+5. Redis is a cache, not the only durable copy of business events.
+6. Accepted playback events are written to PostgreSQL with their counters in one
+   transaction, idempotent by a client-made event id (ADR-022). Do not introduce a queue
+   or a streaming broker without a new ADR.
+7. Anything that can be delivered twice must be idempotent in the database and tolerate
    duplicate delivery.
 8. Do not proxy audio bytes through NestJS. The browser streams from the provider/CDN directly.
 9. Audius-specific code stays behind a provider adapter and is normalized before reaching clients.
@@ -1209,8 +1226,8 @@ MANDATORY ARCHITECTURE RULES:
     requirement before enabling it.
 15. Do not claim performance or scalability without load-test evidence.
 
-CURRENT STATE: Phase 0 is complete and Phase 1 scope is approved (see Section 17). Do not
-create files outside the approved Phase 1 scope. Do not commit or push until the product owner
+CURRENT STATE: Phases 0 to 4 are built (see Section 17). Phase 5 needs approval. Do not
+create files outside the approved phase. Do not commit or push until the product owner
 has reviewed the changed files and test results.
 
 IMPLEMENTATION BEHAVIOR:
@@ -1219,7 +1236,7 @@ IMPLEMENTATION BEHAVIOR:
   architectural trade-offs.
 - After implementation, report changed files, tests, actual test results and known limitations.
 - For database performance work, show generated SQL and EXPLAIN ANALYZE where applicable.
-- For queue work, demonstrate retry, duplicate delivery, worker crash and Redis-outage recovery tests.
+- For anything that can be delivered twice or retried, demonstrate duplicate delivery and failure recovery tests (and, if a job runner is ever added, worker crash and Redis-outage tests).
 - For performance work, use k6 and report actual p50/p95/p99, error rate, throughput, DB pool
   usage, queue lag and test environment.
 - Never invent current service quotas. Verify official documentation before deployment decisions.
@@ -1240,12 +1257,12 @@ Create one short ADR per decision, recording context, options, decision, trade-o
 | ADR-004 | PostgreSQL/Neon is the source of truth | Accepted |
 | ADR-005 | Prisma is the ORM; CLI and client pinned to the same stable 7.x | Accepted |
 | ADR-006 | Audius integration behind a provider adapter; audio direct to client | Accepted |
-| ADR-007 | Redis/BullMQ for jobs and cache; no durable business data stored only in Redis | Accepted |
-| ADR-008 | Durable `playbackEvents` in PostgreSQL + BullMQ processing + periodic sweeper. History: v2.0 used a transactional outbox and Kafka; both dropped on 2026-12-18 as unnecessary cost and complexity at this scale | Accepted |
+| ADR-007 | Redis for cache; no durable business data stored only in Redis. History: it also named BullMQ for jobs; that part is replaced by ADR-022 (a runner is decided in Phase 5) | Accepted (BullMQ part replaced) |
+| ADR-008 | Durable `playbackEvents` in PostgreSQL + BullMQ processing + periodic sweeper. History: v2.0 used a transactional outbox and Kafka; both dropped on 2026-12-18 as unnecessary cost and complexity at this scale. On 2026-12-24 the BullMQ processing and sweeper were also dropped (ADR-022) | Superseded by ADR-022 |
 | ADR-009 | Gemini is an optional discovery assistant, not the source of track truth | Accepted |
 | ADR-010 | pgvector added only after baseline recommendations and data corpus exist | Accepted |
 | ADR-011 | Scale based on measured load tests, not user-count assumptions | Accepted |
-| ADR-012 | Hosting: web on Vercel Hobby; API + worker as one process on a Google Cloud e2-micro VM; Render free web service as fallback; any paid hosting needs explicit approval | Accepted |
+| ADR-012 | Hosting: web on Vercel Hobby; API + worker as one process on a Google Cloud e2-micro VM; Render free web service as fallback; any paid hosting needs explicit approval. The API runs as plain Node under systemd (ADR-023) | Accepted |
 | ADR-013 | Auth: email + password (Argon2id), short-lived access token + rotating refresh session in HttpOnly cookies, CSRF protection | Accepted |
 | ADR-014 | Cookie/origin strategy: the Next.js web app proxies `/api/*` to the API host (rewrite), so the browser only talks to the web origin. No custom domain needed; no CORS in production. Decided 2026-12-18. | Accepted |
 | ADR-015 | Database naming: tables and columns are camelCase (`userSessions.refreshTokenHash`), not snake_case; quote names in raw SQL. Decided 2026-12-18. | Accepted |
@@ -1255,6 +1272,8 @@ Create one short ADR per decision, recording context, options, decision, trade-o
 | ADR-019 | Catalog as built: provider code lives inside the API (`musicProviders/`), not a new package; the play link is JSON `{ url, expiresAt }`, not a 302 redirect, so the web app controls retries and never navigates to a signed address; every catalog route needs a login; unplayable tracks are hidden; search pages are cached 60 s and kept 6 h as a stale fallback (not 24 h, to bound Redis memory); play links are never stored. Details in 8.1. Decided 2026-12-22. | Accepted |
 | ADR-020 | Web app as built: the layout follows Apple Music's web player (sidebar, player along the top, covers and rows), with a warm-neutral palette and no brand colour; one `<audio>` in the root layout so music survives navigation; player and list loading are plain classes tested without a browser; search runs on Enter, not while typing; play links are asked for on demand and never stored. Details in 4.1.1. Decided 2026-12-22. | Accepted |
 | ADR-021 | Library as built: playlists are private only (no visibility column); "recently played" is one row per song with a play count, not a log (the log is Phase 4); a song appears once per playlist; limits of 100 playlists, 1,000 songs per playlist and pages of 50 live in `packages/contracts`; reordering is a position endpoint under a row lock with a deferrable unique `(playlistId, position)`, not a whole-list reorder; times that page lists are `timestamptz(3)` so a JavaScript cursor cannot skip rows; another person's playlist is a plain 404; the website keeps likes and playlists in plain classes (`LikeStates`, `PlaylistsStore`) and applies changes at once, rolling back with a notice when the server refuses; a play is reported once when a song starts, never on resume or retry, and a failure never interrupts the music. Details in 4.1.2 and 8.2. Decided 2026-12-23. | Accepted |
+| ADR-022 | Playback events as built: one `playbackEvents` table (kinds `started` and `ended`) and `dailyTrackStats`, written with the recently-played row in **one transaction**, idempotent by a browser-made event id (primary key `(userId, id)`, `ON CONFLICT DO NOTHING`, counters change only for a new row). No queue, sweeper, `processedEvents` or sessions table; Redis is never touched. A play counts at the start. `POST /v1/playback/events` replaces `POST /v1/me/history` (removed). The browser keeps unsent events in a localStorage outbox (200 events, 7 days), labelled per user, and measures only the time audio is really playing. Options not chosen: BullMQ with a sweeper (an extra moving part and Upstash commands for work that fits in the request), progress events (more traffic, little value), a sessions table. Trade-offs accepted: the listened time comes from the browser; the hot song's daily row is a contention point (unmeasured, 10.3); a killed phone tab loses an end event. Whether a job runner is needed is decided in Phase 5. Decided 2026-12-24. | Accepted |
+| ADR-023 | Docker is for local development only. The API is deployed as plain Node under systemd on the e2-micro, built in CI and never on the 1 GB VM, started with `--max-old-space-size=256`. Reason: the VM has about 1 GB of RAM, the API needs 150 to 450 MB on its own (measured on a Mac, 14.4), and a container runtime would add its own cost; a simpler process is easier to measure. `infra/compose.yaml` stays for local Postgres and Redis. Revisit if the host changes (for example a platform that deploys containers). Decided 2026-12-24. | Accepted |
 
 ---
 
@@ -1282,12 +1301,12 @@ Create one short ADR per decision, recording context, options, decision, trade-o
 - [ ] Music catalog and track-level rights/terms are reviewed before public launch.
 
 ### Events and background jobs
-- [ ] Event ingestion requires an idempotency key and inserts `playbackEvents` durably before enqueuing.
-- [ ] BullMQ is used for event processing, retryable/scheduled jobs and the sweeper.
-- [ ] Processors are idempotent (`processedEvents`) and handle duplicate delivery.
-- [ ] Events accepted while Redis is down are processed after Redis returns (sweeper).
-- [ ] Retry, poison-event handling, worker crash and graceful shutdown behaviors are tested.
-- [ ] `RUN_WORKER` works in both single-process and split modes.
+- [x] Playback events are inserted durably, idempotent by a client-made id, with their counters in one transaction (4b, ADR-022).
+- [x] A repeated or replayed event changes no counter twice (database, API and Chrome tests).
+- [x] Events sent while offline or while the API is down arrive afterwards (browser outbox, real Chrome).
+- [x] One person's unsent events are never sent as another person (real Chrome).
+- [ ] The many-plays-of-one-song contention on `dailyTrackStats` is measured (Phase 6 load test).
+- [ ] The job-runner decision is made and recorded (Phase 5). If a runner is adopted: retry, poison-job handling, worker crash and graceful shutdown are tested, and `RUN_WORKER` works in single-process and split modes.
 
 ### AI and resilience
 - [ ] Gemini keys are server-only and the model ID is confirmed and configured.
@@ -1298,7 +1317,7 @@ Create one short ADR per decision, recording context, options, decision, trade-o
 
 ### Deployment and measurement
 - [ ] Web deployment uses `apps/web` from the monorepo.
-- [ ] API (with worker) deploys as a supervised process on the VM, with HTTPS and a budget alert in place.
+- [ ] The API deploys as plain Node under systemd on the VM (no Docker), with HTTPS and a budget alert in place, and its memory is measured on the real VM.
 - [x] The cookie/origin approach (ADR-014) is implemented and tested in real browsers (2026-12-22, Chrome via the Next.js proxy).
 - [ ] No secrets are committed or bundled into the web app.
 - [ ] Free-tier limitations and any cost risks are documented.
@@ -1316,7 +1335,7 @@ Use official documentation as the authoritative source for installation, API det
 - Turborepo on Vercel: https://vercel.com/docs/monorepos/turborepo
 - Vercel monorepos: https://vercel.com/docs/monorepos
 - NestJS queues: https://docs.nestjs.com/techniques/queues
-- BullMQ with NestJS: https://docs.bullmq.io/guide/nestjs/
+- BullMQ with NestJS (only if Phase 5 adopts it): https://docs.bullmq.io/guide/nestjs/
 - Prisma documentation: https://www.prisma.io/docs
 - Neon connection pooling: https://neon.com/docs/connect/connection-pooling
 - Upstash Redis pricing/limits: https://upstash.com/docs/redis/overall/billing

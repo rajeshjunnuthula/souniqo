@@ -3,3 +3,4 @@ export * from './catalog.js';
 export * from './envelope.js';
 export * from './health.js';
 export * from './library.js';
+export * from './playback.js';

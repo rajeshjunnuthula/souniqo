@@ -16,7 +16,7 @@ A web music discovery and streaming app. One TypeScript monorepo (pnpm + Turbore
 
 - Node.js 22.18 or newer (`.nvmrc` pins 26 for development)
 - pnpm 12 (`corepack` is not needed; `brew install pnpm` works)
-- Docker Desktop
+- Docker Desktop (only for the local Postgres and Redis; production does not use Docker)
 
 ## Quick start
 
@@ -76,23 +76,24 @@ Four routes serve the music. All of them need a login; the audio itself is never
 
 Everything here needs a login and belongs to one person. Someone else's playlist answers 404, the same as one that does not exist.
 
-| Route                                            | Does                                                                                   |
-| ------------------------------------------------ | -------------------------------------------------------------------------------------- |
-| `PUT` / `DELETE /v1/me/likes/:trackId`           | Like / unlike a song (204, safe to repeat)                                             |
-| `GET /v1/me/likes?cursor=`                       | Liked songs, newest first, 50 a page                                                   |
-| `GET /v1/me/likes/status?trackIds=a,b`           | Which of up to 50 songs are liked (for the hearts on a page)                           |
-| `POST /v1/me/history` `{ trackId }`              | Note that a song started playing (204)                                                 |
-| `GET /v1/me/history?cursor=`                     | Recently played, most recent first, 50 a page                                          |
-| `GET` / `POST /v1/me/playlists`                  | List your playlists / create one `{ name }`                                            |
-| `GET` / `PATCH` / `DELETE /v1/playlists/:id`     | Read (with songs, 50 a page) / rename / delete                                         |
-| `POST /v1/playlists/:id/tracks` `{ trackId }`    | Add a song: 201 added, 200 `added: false` if already there, 404 unknown song, 409 full |
-| `DELETE /v1/playlists/:id/tracks/:trackId`       | Remove a song (204)                                                                    |
-| `PUT /v1/playlists/:id/tracks/:trackId/position` | Move a song `{ position }` (0 is the top; a place past the end means the end)          |
+| Route                                                                    | Does                                                                                                                                      |
+| ------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| `PUT` / `DELETE /v1/me/likes/:trackId`                                   | Like / unlike a song (204, safe to repeat)                                                                                                |
+| `GET /v1/me/likes?cursor=`                                               | Liked songs, newest first, 50 a page                                                                                                      |
+| `GET /v1/me/likes/status?trackIds=a,b`                                   | Which of up to 50 songs are liked (for the hearts on a page)                                                                              |
+| `POST /v1/playback/events` `{ type, eventId, trackId, occurredAt, ... }` | The player reports a song started (`started`) or a listen ended (`ended`, with `outcome` and `listenedMs`). 201 new, 200 already received |
+| `GET /v1/me/history?cursor=`                                             | Recently played, most recent first, 50 a page                                                                                             |
+| `GET` / `POST /v1/me/playlists`                                          | List your playlists / create one `{ name }`                                                                                               |
+| `GET` / `PATCH` / `DELETE /v1/playlists/:id`                             | Read (with songs, 50 a page) / rename / delete                                                                                            |
+| `POST /v1/playlists/:id/tracks` `{ trackId }`                            | Add a song: 201 added, 200 `added: false` if already there, 404 unknown song, 409 full                                                    |
+| `DELETE /v1/playlists/:id/tracks/:trackId`                               | Remove a song (204)                                                                                                                       |
+| `PUT /v1/playlists/:id/tracks/:trackId/position`                         | Move a song `{ position }` (0 is the top; a place past the end means the end)                                                             |
 
 - **Rules:** playlists are private. A song appears once per playlist. A name is trimmed, runs of spaces become one, at most 100 characters, no hidden control characters. At most 100 playlists per person and 1,000 songs per playlist (409 `LIMIT_REACHED`).
-- **History is one row per song** with a play count and the time it last started, not a log of every play (the full log arrives with playback events in Phase 4).
+- **History is one row per song** with a play count and the time it last started, not a log of every play. The log is the playback events table; a `started` event updates the history row in the same transaction.
+- **Playback events** (`POST /v1/playback/events`): one event per call, with an id the browser makes. The same id twice is safe (200 `duplicate: true`; nothing is counted twice). The event, the history row and the day's counters are written in one transaction, and Redis is not involved. A play counts when the song starts; `ended` adds how long it was really heard (paused time is not counted). The website keeps unsent events in the browser (200 events, 7 days) and retries them, and never sends one person's events as another's. There is no queue or background job for this.
 - **Taken-down songs** stay in your library, marked `isAvailable: false`, so a playlist never silently loses a song.
-- **Limits per IP:** like or unlike 60 a minute, history 200 a minute, playlist changes 60 a minute.
+- **Limits per IP:** like or unlike 60 a minute, playlist changes 60 a minute, playback events 300 a minute.
 - **Safe under double clicks and two tabs:** changing one playlist takes a row lock, so positions never get gaps or duplicates; creating a playlist locks the user row so the cap of 100 cannot be beaten by a race.
 - **Tests:** `pnpm test:e2e` covers every route with real Postgres and Redis (including someone else's playlist, the caps and concurrent changes); `pnpm test:integration` checks the tables' rules in the database itself.
 
@@ -101,7 +102,9 @@ Everything here needs a login and belongs to one person. Someone else's playlist
 Prisma 7 with PostgreSQL. The schema is `packages/database/prisma/schema.prisma`; migrations live in `packages/database/prisma/migrations` and are committed. The generated client (`src/generated`) is not committed: `pnpm db:generate` creates it.
 
 - Tables and columns are camelCase (`userSessions.refreshTokenHash`). In raw SQL, quote identifiers: `SELECT "userId" FROM "userSessions"`.
-- Change the schema by editing `schema.prisma`, then `pnpm db:migrate -- --name what_changed`. Never edit a migration that has been applied anywhere else.
+- Change the schema by editing `schema.prisma`, then create the migration without applying it: `pnpm --filter @souniqo/database exec prisma migrate dev --name what_changed --create-only`. Never edit a migration that has been applied anywhere else.
+- **Read the generated SQL before applying it.** Prisma cannot model the deferrable unique rule on playlist positions, so it adds `DROP INDEX "playlistTracks_playlistId_position_key"` to every new migration. **Delete that line**, or the rule disappears (an integration test fails if it does). Rules Prisma cannot model (CHECKs, deferrable keys) are added by hand at the bottom of the SQL.
+- Apply with `pnpm db:migrateDeploy`, not `migrate dev`: after applying, `migrate dev` sees the same "drift" and waits for a name for a second migration.
 - Integration tests run against their own `souniqotest` database, created automatically, so they can never touch development data.
 
 ## Code standards (TypeScript)

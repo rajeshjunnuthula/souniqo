@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import {
   apiErrorResponseSchema,
   historyPageResponseSchema,
@@ -7,14 +8,11 @@ import {
 import type { Track } from '@souniqo/database';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { notLoggedInMessage } from '../src/common/apiException.js';
-import { PrismaHistoryStore } from '../src/library/historyStore.js';
-import { rateLimits } from '../src/rateLimit/rateLimits.js';
 import type { CookieJar } from './support/cookieJar.js';
 import {
   call,
   libraryTrackFields,
   makeTracks,
-  missingUuid,
   signUp,
 } from './support/libraryHelpers.js';
 import {
@@ -28,8 +26,14 @@ const errorOf = (res: { body: unknown }) =>
   apiErrorResponseSchema.parse(res.body).error;
 const pageOf = (res: { body: unknown }) =>
   historyPageResponseSchema.parse(res.body).data;
-const played = (who: CookieJar, trackId: string, body: object = { trackId }) =>
-  call(ctx, 'post', historyPath, who, body);
+/** A play, made the way the website makes one now: a "started" event. */
+const played = (who: CookieJar, trackId: string) =>
+  call(ctx, 'post', '/v1/playback/events', who, {
+    type: 'started',
+    eventId: randomUUID(),
+    trackId,
+    occurredAt: new Date().toISOString(),
+  });
 
 let ctx: TestApp;
 let alice: CookieJar;
@@ -63,139 +67,13 @@ beforeEach(async () => {
 });
 
 describe('a visitor who is not logged in', () => {
-  it.each([
-    ['get', historyPath],
-    ['post', historyPath],
-  ] as const)('is refused on %s %s with 401', async (method, path) => {
-    const res = await call(
-      ctx,
-      method,
-      path,
-      undefined,
-      method === 'post' ? { trackId: missingUuid } : undefined,
-    );
+  it('is refused on GET /v1/me/history with 401', async () => {
+    const res = await call(ctx, 'get', historyPath);
     expect(res.status).toBe(401);
     expect(errorOf(res)).toMatchObject({
       code: 'UNAUTHENTICATED',
       message: notLoggedInMessage,
     });
-  });
-
-  it('records nothing', async () => {
-    await call(ctx, 'post', historyPath, undefined, { trackId: tracks[0]?.id });
-    expect(await ctx.prisma.userTrackPlay.count()).toBe(0);
-  });
-});
-
-describe('POST /v1/me/history', () => {
-  it('notes the play: 204 with an empty body, one row, a count of 1', async () => {
-    const trackId = tracks[0]?.id ?? '';
-    const res = await played(alice, trackId);
-    expect(res.status).toBe(204);
-    expect(res.text).toBe('');
-    const rows = await ctx.prisma.userTrackPlay.findMany();
-    expect(rows).toHaveLength(1);
-    expect(rows[0]).toMatchObject({
-      trackId,
-      playCount: 1,
-      userId: await userIdOf('alice@example.com'),
-    });
-  });
-
-  it('adds one each time, and moves the time forward', async () => {
-    const trackId = tracks[0]?.id ?? '';
-    await played(alice, trackId);
-    const first = await ctx.prisma.userTrackPlay.findFirstOrThrow();
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    await played(alice, trackId);
-    await played(alice, trackId);
-    const after = await ctx.prisma.userTrackPlay.findMany();
-    expect(after).toHaveLength(1);
-    expect(after[0]?.playCount).toBe(3);
-    expect(after[0]?.lastPlayedAt.getTime()).toBeGreaterThan(
-      first.lastPlayedAt.getTime(),
-    );
-  });
-
-  it('counts every play when ten start at the same moment', async () => {
-    const trackId = tracks[0]?.id ?? '';
-    const results = await Promise.all(
-      Array.from({ length: 10 }, () => played(alice, trackId)),
-    );
-    expect(results.map((res) => res.status)).toEqual(
-      Array<number>(10).fill(204),
-    );
-    const row = await ctx.prisma.userTrackPlay.findFirstOrThrow();
-    expect(row.playCount).toBe(10);
-  });
-
-  it('counts plays of different songs separately when they arrive together', async () => {
-    await Promise.all(
-      tracks.flatMap((track) => [
-        played(alice, track.id),
-        played(alice, track.id),
-      ]),
-    );
-    const rows = await ctx.prisma.userTrackPlay.findMany();
-    expect(rows).toHaveLength(5);
-    expect(rows.every((row) => row.playCount === 2)).toBe(true);
-  });
-
-  it('answers 404 for a song we do not have, and notes nothing', async () => {
-    const res = await played(alice, missingUuid);
-    expect(res.status).toBe(404);
-    expect(errorOf(res).code).toBe('NOT_FOUND');
-    expect(await ctx.prisma.userTrackPlay.count()).toBe(0);
-  });
-
-  it.each([
-    ['no body', {}],
-    ['an id that is not a UUID', { trackId: 'YmJWK' }],
-    ['a number', { trackId: 7 }],
-    ['a list', { trackId: [missingUuid] }],
-    ['null', { trackId: null }],
-  ])('answers 400 for %s', async (_label, body) => {
-    const res = await call(ctx, 'post', historyPath, alice, body);
-    expect(res.status).toBe(400);
-    expect(errorOf(res).details?.map((detail) => detail.field)).toContain(
-      'trackId',
-    );
-  });
-
-  it('ignores a count, a time or a user the request tries to set', async () => {
-    const trackId = tracks[0]?.id ?? '';
-    const bobId = await userIdOf('bob@example.com');
-    await call(ctx, 'post', historyPath, alice, {
-      trackId,
-      playCount: 999,
-      lastPlayedAt: '2000-01-01T00:00:00.000Z',
-      userId: bobId,
-    });
-    const rows = await ctx.prisma.userTrackPlay.findMany();
-    expect(rows).toHaveLength(1);
-    expect(rows[0]?.userId).toBe(await userIdOf('alice@example.com'));
-    expect(rows[0]?.playCount).toBe(1);
-    expect(rows[0]?.lastPlayedAt.getFullYear()).toBeGreaterThanOrEqual(2026);
-  });
-
-  it('refuses a request from another website (Origin check)', async () => {
-    const res = await played(alice, tracks[0]?.id ?? '').set(
-      'Origin',
-      'https://evil.example',
-    );
-    expect(res.status).toBe(403);
-    expect(await ctx.prisma.userTrackPlay.count()).toBe(0);
-  });
-
-  it('keeps each person’s count to themselves', async () => {
-    const trackId = tracks[0]?.id ?? '';
-    await played(alice, trackId);
-    await played(alice, trackId);
-    await played(bob, trackId);
-    const bobRow = await ctx.prisma.userTrackPlay.findFirstOrThrow({
-      where: { userId: await userIdOf('bob@example.com') },
-    });
-    expect(bobRow.playCount).toBe(1);
   });
 });
 
@@ -358,48 +236,5 @@ describe('paging through history', () => {
     const ids = [...first.tracks, ...second.tracks].map((track) => track.id);
     expect(new Set(ids).size).toBe(ids.length);
     expect(second.tracks).toHaveLength(10);
-  });
-});
-
-describe('the store never sets a time backwards', () => {
-  it('a play handled late (with an earlier time) still counts but keeps the later time', async () => {
-    const store = new PrismaHistoryStore(ctx.prisma);
-    const userId = await userIdOf('alice@example.com');
-    const trackId = tracks[0]?.id ?? '';
-    const later = new Date('2026-12-23T10:00:00.000Z');
-    await store.record(userId, trackId, later);
-    await store.record(userId, trackId, new Date('2026-12-23T09:59:59.000Z'));
-    const row = await ctx.prisma.userTrackPlay.findFirstOrThrow();
-    expect(row.lastPlayedAt).toEqual(later);
-    expect(row.playCount).toBe(2);
-  });
-});
-
-describe('rate limit', () => {
-  it(`allows ${rateLimits.historyWrite.limit} plays a minute from one address, then answers 429`, async () => {
-    const limited = await createTestApp({ RATE_LIMIT_ENABLED: 'true' });
-    try {
-      await resetAuthTables(limited.prisma);
-      const who = await signUp(limited, 'limited@example.com');
-      const statuses: number[] = [];
-      for (let n = 0; n <= rateLimits.historyWrite.limit; n++) {
-        statuses.push(
-          (
-            await call(limited, 'post', historyPath, who, {
-              trackId: missingUuid,
-            })
-          ).status,
-        );
-      }
-      expect(
-        statuses
-          .slice(0, rateLimits.historyWrite.limit)
-          .every((status) => status === 404),
-      ).toBe(true);
-      expect(statuses.at(-1)).toBe(429);
-    } finally {
-      await resetAuthTables(limited.prisma);
-      await limited.close();
-    }
   });
 });

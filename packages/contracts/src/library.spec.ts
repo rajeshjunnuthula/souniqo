@@ -17,7 +17,6 @@ import {
   playlistNameSchema,
   playlistSummarySchema,
   playlistTrackParamsSchema,
-  recordPlayRequestSchema,
 } from './library.js';
 
 const id = '019b2c00-0000-7000-8000-0000000000aa';
@@ -133,21 +132,10 @@ describe('request bodies keep only what they are for', () => {
     ).toEqual({ trackId: id });
   });
 
-  it('record-a-play keeps only the track id', () => {
-    expect(
-      recordPlayRequestSchema.parse({ trackId: id, playCount: 999 }),
-    ).toEqual({
-      trackId: id,
-    });
-  });
-
   it.each(['abc', '123', '', 5, null])(
     'refuses %j as a track id',
     (trackId) => {
       expect(addPlaylistTrackRequestSchema.safeParse({ trackId }).success).toBe(
-        false,
-      );
-      expect(recordPlayRequestSchema.safeParse({ trackId }).success).toBe(
         false,
       );
     },

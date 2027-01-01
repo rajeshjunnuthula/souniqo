@@ -113,14 +113,6 @@ describe('likes', () => {
 });
 
 describe('recently played', () => {
-  it('records a play with the song id in the body', async () => {
-    const { fetchImpl, requests } = scriptedNetwork({
-      'POST /api/v1/me/history': [empty()],
-    });
-    await createApiClient({ fetchImpl }).recordPlay(id);
-    expect(bodyOf(requests[0]?.init)).toEqual({ trackId: id });
-  });
-
   it('lists recently played songs with last played and count', async () => {
     const entry = {
       ...song,
@@ -272,20 +264,20 @@ describe('playlists', () => {
 describe('every library call renews an expired session once and sends the same body again', () => {
   it('for a POST with a body', async () => {
     const { fetchImpl, calls, requests } = scriptedNetwork({
-      'POST /api/v1/me/history': [
+      'POST /api/v1/me/playlists': [
         reply(errorBody('ACCESS_TOKEN_EXPIRED'), 401),
-        empty(),
+        reply(wrap({ playlist: summary }), 201),
       ],
       [`POST ${refreshUrl}`]: [reply(userBody)],
     });
-    await createApiClient({ fetchImpl }).recordPlay(id);
+    await createApiClient({ fetchImpl }).createPlaylist('Mix');
     expect(calls).toEqual([
-      'POST /api/v1/me/history',
+      'POST /api/v1/me/playlists',
       `POST ${refreshUrl}`,
-      'POST /api/v1/me/history',
+      'POST /api/v1/me/playlists',
     ]);
-    expect(bodyOf(requests[0]?.init)).toEqual({ trackId: id });
-    expect(bodyOf(requests[2]?.init)).toEqual({ trackId: id });
+    expect(bodyOf(requests[0]?.init)).toEqual({ name: 'Mix' });
+    expect(bodyOf(requests[2]?.init)).toEqual({ name: 'Mix' });
   });
 
   it('for a PUT, and does not renew for someone who is not logged in', async () => {

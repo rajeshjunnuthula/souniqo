@@ -48,7 +48,7 @@ const clock = (): number => Date.now();
       provide: HistoryService,
       inject: [prismaToken],
       useFactory: (prisma: PrismaClient): HistoryService =>
-        new HistoryService({ store: new PrismaHistoryStore(prisma), clock }),
+        new HistoryService({ store: new PrismaHistoryStore(prisma) }),
     },
   ],
 })

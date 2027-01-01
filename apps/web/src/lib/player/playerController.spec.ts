@@ -78,8 +78,18 @@ const settle = (): Promise<void> =>
     setTimeout(resolve, 0);
   });
 
+interface RecordedEnd {
+  id: string;
+  outcome: string;
+  listenedMs: number;
+}
+
 function setup(
-  options: { ignoreAbort?: boolean; reportThrows?: boolean } = {},
+  options: {
+    ignoreAbort?: boolean;
+    reportThrows?: boolean;
+    endThrows?: boolean;
+  } = {},
 ) {
   const audio = new FakeAudio();
   const clock = { now: Date.UTC(2026, 11, 22, 12, 0, 0) };
@@ -100,6 +110,8 @@ function setup(
       }
     });
   const started: string[] = [];
+  const ended: RecordedEnd[] = [];
+  let endCalls = 0;
   const player = new PlayerController({
     audio,
     fetchLink,
@@ -107,6 +119,17 @@ function setup(
     onTrackStarted: (song) => {
       started.push(song.id);
       if (options.reportThrows === true) {
+        throw new Error('the report failed');
+      }
+    },
+    onListenEnded: (end) => {
+      endCalls += 1;
+      ended.push({
+        id: end.track.id,
+        outcome: end.outcome,
+        listenedMs: end.listenedMs,
+      });
+      if (options.endThrows === true) {
         throw new Error('the report failed');
       }
     },
@@ -149,6 +172,8 @@ function setup(
   const current = () => player.getSnapshot().currentTrack?.id;
   return {
     started,
+    ended,
+    endCalls: () => endCalls,
     audio,
     clock,
     pending,
@@ -1008,5 +1033,292 @@ describe('reporting that a song started playing', () => {
     await t.start(0);
     expect(t.status()).toBe('playing');
     expect(t.started).toEqual(['t1']);
+  });
+});
+
+describe('measuring how long a song was listened to', () => {
+  const sec = 1000;
+
+  it('reports a skip with the time it played, and starts the next song', async () => {
+    const t = setup();
+    await t.start(0);
+    t.clock.now += 30 * sec;
+    t.player.next();
+    expect(t.ended).toEqual([
+      { id: 't1', outcome: 'skipped', listenedMs: 30_000 },
+    ]);
+    await t.answer();
+    t.audio.emit('playing');
+    expect(t.started).toEqual(['t1', 't2']);
+  });
+
+  it('reports a song that played to its end as completed, then the next one starts', async () => {
+    const t = setup();
+    await t.start(0);
+    t.clock.now += 200 * sec;
+    t.audio.emit('pause');
+    t.audio.ended = true;
+    t.audio.emit('ended');
+    expect(t.ended).toEqual([
+      { id: 't1', outcome: 'completed', listenedMs: 200_000 },
+    ]);
+    await t.answer();
+    t.audio.emit('playing');
+    expect(t.started).toEqual(['t1', 't2']);
+  });
+
+  it('reports the end of the last song once, and playing it again is a new listen', async () => {
+    const t = setup();
+    await t.start(2);
+    t.clock.now += 60 * sec;
+    t.audio.ended = true;
+    t.audio.emit('ended');
+    expect(t.ended).toEqual([
+      { id: 't3', outcome: 'completed', listenedMs: 60_000 },
+    ]);
+    t.audio.ended = false;
+    t.player.toggle();
+    await t.answer();
+    t.audio.emit('playing');
+    expect(t.started).toEqual(['t3', 't3']);
+    t.clock.now += 5 * sec;
+    t.player.next();
+    t.player.stop();
+    expect(t.ended.map((end) => end.listenedMs)).toEqual([60_000, 5_000]);
+  });
+
+  it('does not count the time spent paused', async () => {
+    const t = setup();
+    await t.start(0);
+    t.clock.now += 10 * sec;
+    t.player.toggle();
+    t.audio.emit('pause');
+    t.clock.now += 600 * sec;
+    t.player.toggle();
+    t.audio.emit('playing');
+    t.clock.now += 5 * sec;
+    t.player.next();
+    expect(t.ended).toEqual([
+      { id: 't1', outcome: 'skipped', listenedMs: 15_000 },
+    ]);
+  });
+
+  it('stops counting the moment pause is pressed, before the audio element says it has paused', async () => {
+    const t = setup();
+    await t.start(0);
+    t.clock.now += 10 * sec;
+    // The browser reports "pause" a little later, and not at all in this test.
+    t.player.toggle();
+    t.clock.now += 600 * sec;
+    t.player.stop();
+    expect(t.ended[0]?.listenedMs).toBe(10_000);
+  });
+
+  it('does not count the time spent buffering', async () => {
+    const t = setup();
+    await t.start(0);
+    t.clock.now += 10 * sec;
+    t.audio.emit('waiting');
+    t.clock.now += 20 * sec;
+    t.audio.emit('playing');
+    t.clock.now += 5 * sec;
+    t.player.next();
+    expect(t.ended[0]?.listenedMs).toBe(15_000);
+  });
+
+  it('is not changed by seeking: it counts time, not position', async () => {
+    const t = setup();
+    await t.start(0);
+    t.clock.now += 10 * sec;
+    t.player.seek(150);
+    t.clock.now += 10 * sec;
+    t.player.seek(0);
+    t.clock.now += 10 * sec;
+    t.player.next();
+    expect(t.ended[0]?.listenedMs).toBe(30_000);
+  });
+
+  it('is one listen across an audio error and the new link that carries on', async () => {
+    const t = setup();
+    await t.start(0);
+    t.clock.now += 10 * sec;
+    t.audio.emit('error');
+    t.clock.now += 4 * sec;
+    await t.answer();
+    t.audio.emit('playing');
+    t.clock.now += 6 * sec;
+    expect(t.ended).toEqual([]);
+    t.player.next();
+    expect(t.ended).toEqual([
+      { id: 't1', outcome: 'skipped', listenedMs: 16_000 },
+    ]);
+    expect(t.started).toEqual(['t1']);
+  });
+
+  it('is one listen across a pause that needed a new play link', async () => {
+    const t = setup();
+    await t.start(0);
+    t.clock.now += 10 * sec;
+    t.player.toggle();
+    t.audio.emit('pause');
+    t.clock.now += linkLifetimeMs;
+    t.player.toggle();
+    t.clock.now += 3 * sec;
+    await t.answer();
+    t.audio.emit('playing');
+    t.clock.now += 5 * sec;
+    t.player.next();
+    expect(t.ended[0]?.listenedMs).toBe(15_000);
+    expect(t.started).toEqual(['t1']);
+  });
+
+  it('does not count the time spent fetching a new play link after a seek', async () => {
+    const t = setup();
+    // A long song, so the ten minutes below are not cut short by the song's length.
+    t.player.playFrom([track('long', 2 * 60 * minuteMs)], 0);
+    await t.answer();
+    t.audio.emit('playing');
+    t.clock.now += 10 * sec + linkLifetimeMs;
+    t.player.seek(100);
+    // The old sound is stopped while the new link is on its way; that wait is not listening.
+    t.clock.now += 25 * sec;
+    await t.answer();
+    t.audio.emit('playing');
+    t.clock.now += 5 * sec;
+    t.player.stop();
+    expect(t.ended[0]?.listenedMs).toBe(10_000 + linkLifetimeMs + 5_000);
+  });
+
+  it('reports a different song chosen from a list as a skip of the one playing', async () => {
+    const t = setup();
+    await t.start(0);
+    t.clock.now += 20 * sec;
+    t.player.playFrom(tracks, 2);
+    expect(t.ended).toEqual([
+      { id: 't1', outcome: 'skipped', listenedMs: 20_000 },
+    ]);
+  });
+
+  it('does not end the listen when the loaded song is paused or resumed from the list', async () => {
+    const t = setup();
+    await t.start(0);
+    t.clock.now += 8 * sec;
+    t.player.playFrom(tracks, 0);
+    t.player.playFrom(tracks, 0);
+    expect(t.ended).toEqual([]);
+  });
+
+  it('reports "previous" going back as a skip, and a restart of the same song as nothing', async () => {
+    const t = setup();
+    await t.start(1);
+    t.clock.now += 2 * sec;
+    t.audio.currentTime = 1;
+    t.audio.emit('timeupdate');
+    t.player.previous();
+    expect(t.ended).toEqual([
+      { id: 't2', outcome: 'skipped', listenedMs: 2_000 },
+    ]);
+    await t.answer();
+    t.audio.emit('playing');
+    t.clock.now += 60 * sec;
+    t.audio.currentTime = 50;
+    t.audio.emit('timeupdate');
+    t.player.previous();
+    expect(t.ended).toHaveLength(1);
+  });
+
+  it('sends nothing for a song skipped before it began playing', async () => {
+    const t = setup();
+    t.player.playFrom(tracks, 0);
+    t.player.next();
+    t.player.next();
+    expect(t.ended).toEqual([]);
+    await t.answer();
+    expect(t.started).toEqual([]);
+  });
+
+  it('reports stop() as stopped, with the time so far', async () => {
+    const t = setup();
+    await t.start(0);
+    t.clock.now += 12 * sec;
+    t.player.stop();
+    expect(t.ended).toEqual([
+      { id: 't1', outcome: 'stopped', listenedMs: 12_000 },
+    ]);
+  });
+
+  it('reports stop() while paused with the time before the pause, and nothing when nothing played', async () => {
+    const t = setup();
+    t.player.stop();
+    expect(t.ended).toEqual([]);
+    // Not even a call: nothing is told about a listen that never was.
+    expect(t.endCalls()).toBe(0);
+    await t.start(0);
+    t.clock.now += 9 * sec;
+    t.player.toggle();
+    t.audio.emit('pause');
+    t.clock.now += 100 * sec;
+    t.player.stop();
+    expect(t.ended).toEqual([
+      { id: 't1', outcome: 'stopped', listenedMs: 9_000 },
+    ]);
+    t.player.stop();
+    expect(t.ended).toHaveLength(1);
+  });
+
+  it('endCurrentListen reports a stop once and leaves the queue and the audio alone', async () => {
+    const t = setup();
+    await t.start(0);
+    t.clock.now += 7 * sec;
+    t.player.endCurrentListen();
+    expect(t.ended).toEqual([
+      { id: 't1', outcome: 'stopped', listenedMs: 7_000 },
+    ]);
+    t.player.endCurrentListen();
+    expect(t.ended).toHaveLength(1);
+    expect(t.player.getSnapshot().queue).toHaveLength(3);
+    expect(t.player.getSnapshot().currentTrack?.id).toBe('t1');
+  });
+
+  it('reports a song that became unavailable midway as stopped, then plays the next', async () => {
+    const t = setup();
+    await t.start(0);
+    t.clock.now += 10 * sec;
+    t.audio.emit('error');
+    await t.fail(apiError('TRACK_UNAVAILABLE'));
+    expect(t.ended).toEqual([
+      { id: 't1', outcome: 'stopped', listenedMs: 10_000 },
+    ]);
+    expect(t.requested.at(-1)).toBe('t2');
+  });
+
+  it('never reports a longer time than the song plus the slack', async () => {
+    const t = setup();
+    await t.start(0);
+    t.clock.now += 30 * minuteMs;
+    t.player.next();
+    expect(t.ended[0]?.listenedMs).toBe(200_000 + 60_000);
+  });
+
+  it('counts a pause that arrives right before the end only once', async () => {
+    const t = setup();
+    await t.start(0);
+    t.clock.now += 100 * sec;
+    t.audio.emit('pause');
+    t.clock.now += 30 * sec;
+    t.audio.emit('ended');
+    expect(t.ended[0]?.listenedMs).toBe(100_000);
+  });
+
+  it('carries on playing when reporting an end fails', async () => {
+    const t = setup({ endThrows: true });
+    await t.start(0);
+    t.clock.now += 10 * sec;
+    t.player.next();
+    await t.answer();
+    t.audio.emit('playing');
+    expect(t.current()).toBe('t2');
+    expect(t.status()).toBe('playing');
+    expect(t.started).toEqual(['t1', 't2']);
   });
 });
