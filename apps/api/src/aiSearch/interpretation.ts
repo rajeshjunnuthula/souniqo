@@ -1,6 +1,7 @@
 import {
   aiSearchPhraseCount,
   aiSearchPhraseMaxLength,
+  musicMoodSchema,
   trendingGenreSchema,
 } from '@souniqo/contracts';
 import { z } from 'zod';
@@ -16,8 +17,9 @@ const phraseSchema = z
  */
 export const interpretationSchema = z.object({
   searches: z.array(phraseSchema).max(aiSearchPhraseCount),
-  /** An unknown genre is dropped: the searches are still good without it. */
+  /** An unknown genre or mood is dropped: the searches are still good without it. */
   genre: trendingGenreSchema.nullable().catch(null),
+  mood: musicMoodSchema.nullable().catch(null),
 });
 export type Interpretation = z.infer<typeof interpretationSchema>;
 

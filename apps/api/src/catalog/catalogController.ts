@@ -1,9 +1,11 @@
 import { Controller, Get, Inject, Param, Query } from '@nestjs/common';
 import { Throttle } from '@nestjs/throttler';
 import {
+  moodTracksQuerySchema,
   searchTracksQuerySchema,
   trackIdParamSchema,
   trendingTracksQuerySchema,
+  type MoodTracksQuery,
   type SearchTracksQuery,
   type StreamLink,
   type TrackIdParam,
@@ -49,6 +51,16 @@ export class CatalogController {
     query: TrendingTracksQuery,
   ): Promise<TrackPage> {
     return this.catalog.trending(query);
+  }
+
+  /** Popular songs with a mood, such as "sad", whatever their titles say. */
+  @Throttle({ default: rateLimits.catalogMood })
+  @Get('mood')
+  mood(
+    @Query(new ZodValidationPipe(moodTracksQuerySchema))
+    query: MoodTracksQuery,
+  ): Promise<TrackPage> {
+    return this.catalog.byMood(query);
   }
 
   @Throttle({ default: rateLimits.catalogTrack })

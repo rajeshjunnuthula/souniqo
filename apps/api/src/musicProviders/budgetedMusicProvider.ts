@@ -1,6 +1,7 @@
 import type { LogSink } from '../common/logSink.js';
 import type { MusicProvider as ProviderId } from '@souniqo/database';
 import type {
+  MoodRequest,
   MusicProvider,
   PageRequest,
   ProviderTrack,
@@ -20,7 +21,7 @@ export interface ProviderBudgetSettings {
   optionalStopFraction: number;
 }
 
-type Operation = 'search' | 'trending' | 'track' | 'stream';
+type Operation = 'search' | 'trending' | 'mood' | 'track' | 'stream';
 type Priority = 'essential' | 'core' | 'optional';
 
 /**
@@ -31,6 +32,7 @@ const priorityOf: Record<Operation, Priority> = {
   stream: 'essential',
   search: 'core',
   trending: 'optional',
+  mood: 'optional',
   track: 'optional',
 };
 
@@ -66,6 +68,11 @@ export class BudgetedMusicProvider implements MusicProvider {
   async getTrending(request: TrendingRequest): Promise<ProviderTrackPage> {
     await this.admit('trending');
     return this.inner.getTrending(request);
+  }
+
+  async getByMood(request: MoodRequest): Promise<ProviderTrackPage> {
+    await this.admit('mood');
+    return this.inner.getByMood(request);
   }
 
   async getTrack(providerTrackId: string): Promise<ProviderTrack | undefined> {

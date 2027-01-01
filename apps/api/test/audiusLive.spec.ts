@@ -1,4 +1,6 @@
 import {
+  moodTrackCount,
+  musicMoods,
   streamLinkResponseSchema,
   trackPageResponseSchema,
   trendingGenres,
@@ -17,7 +19,7 @@ import { testWebOrigin } from './support/testEnv.js';
 import { authRoutes } from './support/authRoutes.js';
 
 /**
- * Talks to the real Audius (about 10 requests). Skipped unless AUDIUS_LIVE=1, so normal runs
+ * Talks to the real Audius (about 16 requests). Skipped unless AUDIUS_LIVE=1, so normal runs
  * never touch the internet. Run it with `pnpm --filter @souniqo/api test:live`.
  */
 const isLive = process.env['AUDIUS_LIVE'] === '1';
@@ -46,6 +48,16 @@ describe.skipIf(!isLive)('the real Audius, through our API', () => {
     await ctx.prisma.track.deleteMany();
     await resetAuthTables(ctx.prisma);
     await ctx.close();
+  });
+
+  it.each(musicMoods)('has a full row of %s songs', async (mood) => {
+    const path = `/v1/tracks/mood?mood=${mood}`;
+    const res = await request(ctx.server)
+      .get(path)
+      .set('Cookie', jar.header(path));
+    expect(res.status).toBe(200);
+    const { tracks } = trackPageResponseSchema.parse(res.body).data;
+    expect(tracks).toHaveLength(moodTrackCount);
   });
 
   function get(path: string) {

@@ -55,6 +55,8 @@ const publicTrackFields = [
   'title',
 ];
 
+const moodRoute = (mood: string): string => `/v1/tracks/mood?mood=${mood}`;
+
 let ctx: TestApp;
 let provider: FakeMusicProvider;
 let kv: MemoryKeyValueStore;
@@ -116,10 +118,20 @@ describe('catalog routes (default limits off)', () => {
     jar = await signUp('listener@example.com');
   });
 
+  it('gives songs of a mood, and only for a mood we have', async () => {
+    provider.moodTracks = [providerTrack('tears')];
+    const res = await get(moodRoute('sad'));
+    expect(res.status).toBe(200);
+    expect(tracksOf(res).map(({ title }) => title)).toEqual(['Song tears']);
+    expect((await get(moodRoute('Melancholy'))).status).toBe(400);
+    expect((await get('/v1/tracks/mood')).status).toBe(400);
+  });
+
   describe('login is required', () => {
     const routes = [
       trackRoutes.search + '?q=love',
       trackRoutes.trending,
+      moodRoute('sad'),
       trackRoutes.one(missingUuid),
       trackRoutes.stream(missingUuid),
     ];

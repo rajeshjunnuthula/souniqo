@@ -44,6 +44,6 @@ export class InterpretationCache {
     const hash = createHash('sha256')
       .update(text.normalize('NFKC').toLowerCase())
       .digest('hex');
-    return `aiSearch:meaning:v1:${this.model}:${hash}`;
+    return `aiSearch:meaning:v2:${this.model}:${hash}`;
   }
 }

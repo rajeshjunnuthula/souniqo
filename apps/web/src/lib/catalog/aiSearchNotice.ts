@@ -1,3 +1,4 @@
+import { moodTitles } from './moodTitles';
 import type {
   AiSearchFallbackReason,
   AiSearchResult,
@@ -18,7 +19,11 @@ const whyNormalSearch: Record<
 export function aiSearchNotice(result: AiSearchResult): string {
   const hasSongs = result.tracks.length > 0;
   if (result.source === 'ai') {
-    const searched = `Searched for: ${result.searches.join(' · ')}`;
+    const wanted = [...result.searches];
+    if (result.mood !== null) {
+      wanted.push(moodTitles[result.mood].toLowerCase());
+    }
+    const searched = `Searched for: ${[...new Set(wanted)].join(' · ')}`;
     return hasSongs
       ? searched
       : `${searched}. No songs found. Try describing it in other words.`;

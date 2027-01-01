@@ -9,6 +9,7 @@ const meta = { requestId: 'req_1' };
 const answer: AiSearchResult = {
   source: 'ai',
   searches: ['calm piano'],
+  mood: null,
   tracks: [],
 };
 

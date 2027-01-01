@@ -432,6 +432,9 @@ describe('CatalogService over real Postgres and Redis', () => {
     const getTrending = vi
       .fn<MusicProvider['getTrending']>()
       .mockResolvedValue(pageOf([]));
+    const getByMood = vi
+      .fn<MusicProvider['getByMood']>()
+      .mockResolvedValue(pageOf([]));
     const getTrack = vi
       .fn<MusicProvider['getTrack']>()
       .mockResolvedValue(undefined);
@@ -444,10 +447,18 @@ describe('CatalogService over real Postgres and Redis', () => {
       id: 'audius',
       searchTracks,
       getTrending,
+      getByMood,
       getTrack,
       resolveStream,
     };
-    return { provider, searchTracks, getTrending, getTrack, resolveStream };
+    return {
+      provider,
+      searchTracks,
+      getTrending,
+      getByMood,
+      getTrack,
+      resolveStream,
+    };
   }
 
   it('searches, saves, caches, and then answers the same search from the cache', async () => {

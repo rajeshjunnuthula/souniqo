@@ -498,6 +498,14 @@ describe('trendingTracks', () => {
   });
 });
 
+it('asks for the songs of a mood', async () => {
+  const url = `GET /api${apiPaths.moodTracks}?mood=sad`;
+  const { fetchImpl } = scriptedNetwork({ [url]: [reply(pageBody())] });
+  await expect(
+    createApiClient({ fetchImpl }).moodTracks('sad'),
+  ).resolves.toEqual({ tracks: [track], nextCursor: null });
+});
+
 describe('streamLink', () => {
   it('returns the play link', async () => {
     const { fetchImpl } = scriptedNetwork({

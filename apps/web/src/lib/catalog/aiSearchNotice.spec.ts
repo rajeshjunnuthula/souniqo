@@ -14,6 +14,7 @@ const song: Track = {
 const byAi = (tracks: Track[]): AiSearchResult => ({
   source: 'ai',
   searches: ['calm piano', 'study music'],
+  mood: null,
   tracks,
 });
 
@@ -25,6 +26,19 @@ describe('aiSearchNotice', () => {
     expect(aiSearchNotice(byAi([]))).toMatch(
       /^Searched for: calm piano · study music\. No songs found\./,
     );
+  });
+
+  it('names the mood whose songs were added, once', () => {
+    const sad = (searches: string[]): AiSearchResult => ({
+      source: 'ai',
+      searches,
+      mood: 'sad',
+      tracks: [song],
+    });
+    expect(aiSearchNotice(sad(['missing you']))).toBe(
+      'Searched for: missing you · sad songs',
+    );
+    expect(aiSearchNotice(sad(['sad songs']))).toBe('Searched for: sad songs');
   });
 
   it.each([

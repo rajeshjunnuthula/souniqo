@@ -1,5 +1,6 @@
 'use client';
 
+import { moodOfSearch } from '@souniqo/contracts';
 import { useSearchParams } from 'next/navigation';
 import { useCallback, type ReactElement } from 'react';
 import { defaultApiClient } from '@/lib/api/defaultClient';
@@ -11,6 +12,7 @@ import { SearchBox } from '../catalog/searchBox';
 import { TrackListView } from '../catalog/trackListView';
 import { SongRow } from '../library/songRow';
 import { MoodResults } from './moodResults';
+import { MoodShelf } from './moodShelf';
 
 /** The search page: the box, and what the address's `q` finds. */
 export function SearchResults(): ReactElement {
@@ -39,11 +41,26 @@ export function SearchResults(): ReactElement {
         />
       ) : null}
       {search.kind === 'valid' && mode === 'words' ? (
-        <Results text={search.text} />
+        <WordResults text={search.text} />
       ) : null}
       {search.kind === 'valid' && mode === 'mood' ? (
         <MoodResults key={search.text} text={search.text} />
       ) : null}
+    </>
+  );
+}
+
+/** What the words find. Under a row of songs with that feeling when the words are just a mood. */
+function WordResults({ text }: { text: string }): ReactElement {
+  const mood = moodOfSearch(text);
+  if (mood === undefined) {
+    return <Results text={text} />;
+  }
+  return (
+    <>
+      <MoodShelf mood={mood} />
+      <h2 className="search-heading">Songs and artists for “{text}”</h2>
+      <Results text={text} />
     </>
   );
 }

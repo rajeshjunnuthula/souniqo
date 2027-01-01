@@ -1,10 +1,14 @@
 import { createHash } from 'node:crypto';
-import type {
-  SearchTracksQuery,
-  StreamLink,
-  Track,
-  TrackPage,
-  TrendingTracksQuery,
+import {
+  moodTrackCount,
+  trackPageLimitMax,
+  type MoodTracksQuery,
+  type SearchTracksQuery,
+  type StreamLink,
+  type Track,
+  type TrackPage,
+  type TrendingGenre,
+  type TrendingTracksQuery,
 } from '@souniqo/contracts';
 import { ApiException } from '../common/apiException.js';
 import type { LogSink } from '../common/logSink.js';
@@ -27,6 +31,8 @@ import {
 } from './catalogErrors.js';
 import { toPublicTrack } from './catalogMappers.js';
 import { decodeCursor, encodeCursor } from './cursor.js';
+import { isMusic } from './musicGenres.js';
+import { pickVaried } from './pickVaried.js';
 import type { PageCache } from './resultCache.js';
 import { SingleFlight } from './singleFlight.js';
 import {
@@ -110,6 +116,25 @@ export class CatalogService {
       request: { limit, offset },
       fetch: () => this.deps.provider.getTrending({ genre, limit, offset }),
     });
+  }
+
+  /** One row of well-known songs with a mood. More are asked for than shown, as some are left out. */
+  async byMood({
+    mood,
+    genre,
+  }: MoodTracksQuery & { genre?: TrendingGenre }): Promise<TrackPage> {
+    const { moodFreshSeconds, moodMaxDurationMs } = this.deps.settings;
+    const request = { limit: trackPageLimitMax, offset: 0 };
+    const { tracks } = await this.page({
+      key: `catalog:mood:v1:${mood}:${genre ?? 'all'}`,
+      freshSeconds: moodFreshSeconds,
+      request,
+      fetch: () => this.deps.provider.getByMood({ mood, genre, ...request }),
+    });
+    const songs = tracks.filter(
+      (track) => isMusic(track) && track.durationMs <= moodMaxDurationMs,
+    );
+    return { tracks: pickVaried(songs, moodTrackCount), nextCursor: null };
   }
 
   async getTrack(id: string): Promise<Track> {

@@ -6,7 +6,7 @@ const songs = (...ids: string[]): Track[] =>
   ids.map((id) => ({
     id,
     title: id,
-    artistName: 'A',
+    artistName: `Artist ${id}`,
     albumName: null,
     artworkUrl: null,
     durationMs: 1000,

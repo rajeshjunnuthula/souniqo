@@ -186,6 +186,32 @@ describe('AudiusProvider.searchTracks', () => {
   });
 });
 
+describe('AudiusProvider.getByMood', () => {
+  it('asks for the most played songs with the label of the mood', async () => {
+    const { http, asked } = fakeHttp({ json: json({ data: [] }) });
+    await new AudiusProvider(http).getByMood({
+      mood: 'sad',
+      genre: 'Jazz',
+      limit: 50,
+      offset: 0,
+    });
+    expect(asked).toEqual([
+      {
+        method: 'getJson',
+        path: '/v1/tracks/search',
+        params: {
+          query: '',
+          mood: 'Melancholy',
+          genre: 'Jazz',
+          sort_method: 'popular',
+          limit: 50,
+          offset: 0,
+        },
+      },
+    ]);
+  });
+});
+
 describe('AudiusProvider.getTrending', () => {
   it('asks for trending with the genre when there is one', async () => {
     const { http, asked } = fakeHttp({ json: json({ data: [audiusTrack()] }) });

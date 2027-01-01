@@ -62,6 +62,7 @@ class FakeInterpreter implements SearchInterpreter {
   answer: Interpretation | Error = {
     searches: ['calm piano', 'study music'],
     genre: null,
+    mood: null,
   };
 
   interpret(...args: [string]): Promise<Interpretation> {
@@ -127,6 +128,7 @@ describe('POST /v1/ai/music-search', () => {
     await expect(find(ann)).resolves.toEqual({
       source: 'ai',
       searches: ['calm piano', 'study music'],
+      mood: null,
       titles: ['Song p1', 'Song s1', 'Song p2'],
     });
   });
@@ -204,7 +206,7 @@ describe('when the AI cannot help, a normal search answers', () => {
 
   it('when the sentence is not about music', async () => {
     const { ann, ai, find } = await start();
-    ai.answer = { searches: [], genre: null };
+    ai.answer = { searches: [], genre: null, mood: null };
     await expect(find(ann)).resolves.toEqual(plainResult('notMusic'));
   });
 
@@ -267,7 +269,7 @@ describe('when the AI cannot help, a normal search answers', () => {
 
   it('but not for a sentence that is not about music', async () => {
     const { ann, ai, provider, find } = await start();
-    ai.answer = { searches: [], genre: null };
+    ai.answer = { searches: [], genre: null, mood: null };
     await expect(
       find(ann, 'what is the capital of France'),
     ).resolves.toMatchObject({ titles: [] });
@@ -305,7 +307,7 @@ describe('the songs', () => {
 
   it('are filled up with popular ones of the genre, after the ones found', async () => {
     const { ann, ai, provider, find } = await start();
-    ai.answer = { searches: ['calm piano'], genre: 'Classical' };
+    ai.answer = { searches: ['calm piano'], genre: 'Classical', mood: null };
     provider.tracks = [providerTrack('popular'), providerTrack('p2')];
     await expect(find(ann)).resolves.toMatchObject({
       titles: ['Song p1', 'Song p2', 'Song popular'],
@@ -315,7 +317,7 @@ describe('the songs', () => {
 
   it('are still given when the popular ones cannot be loaded', async () => {
     const { ann, ai, provider, find } = await start();
-    ai.answer = { searches: ['calm piano'], genre: 'Classical' };
+    ai.answer = { searches: ['calm piano'], genre: 'Classical', mood: null };
     provider.mode = 'down';
     await expect(find(ann)).resolves.toMatchObject({
       titles: ['Song p1', 'Song p2'],
@@ -328,11 +330,71 @@ describe('the songs', () => {
       providerTrack('talk', { genre: 'Podcasts' }),
       providerTrack('music'),
     ];
-    ai.answer = { searches: ['calm piano'], genre: null };
+    ai.answer = { searches: ['calm piano'], genre: null, mood: null };
     await expect(find(ann)).resolves.toMatchObject({ titles: ['Song music'] });
-    ai.answer = { searches: ['calm piano'], genre: 'Podcasts' };
+    ai.answer = { searches: ['calm piano'], genre: 'Podcasts', mood: null };
     await expect(find(ann, 'a talk')).resolves.toMatchObject({
       titles: ['Song talk', 'Song music'],
+    });
+  });
+});
+
+describe('moods', () => {
+  const sad = { searches: ['calm piano'], genre: null, mood: 'sad' } as const;
+
+  it('mix in popular songs of the mood the AI chose, and say so', async () => {
+    const { ann, ai, provider, find } = await start();
+    ai.answer = { ...sad, searches: [...sad.searches], genre: 'Jazz' };
+    provider.moodTracks = [providerTrack('tears'), providerTrack('rain')];
+    await expect(find(ann, 'i miss my ex')).resolves.toMatchObject({
+      mood: 'sad',
+      titles: ['Song p1', 'Song tears', 'Song p2', 'Song rain'],
+    });
+    expect(provider.calls.mood).toMatchObject([{ mood: 'sad', genre: 'Jazz' }]);
+  });
+
+  it('are an extra: the searches still answer when they cannot be loaded', async () => {
+    const { ann, ai, provider, find } = await start();
+    ai.answer = { ...sad, searches: [...sad.searches] };
+    provider.mode = 'down';
+    await expect(find(ann)).resolves.toMatchObject({
+      titles: ['Song p1', 'Song p2'],
+    });
+  });
+
+  it('are understood without the AI when the search is just a mood', async () => {
+    const { ann, provider, find } = await start({}, { hasInterpreter: false });
+    provider.moodTracks = [providerTrack('tears')];
+    provider.found['sad songs'] = [providerTrack('title')];
+    await expect(find(ann, 'sad songs')).resolves.toEqual({
+      source: 'normalSearch',
+      reason: 'unavailable',
+      titles: ['Song tears', 'Song title'],
+    });
+    expect(provider.calls.mood).toMatchObject([{ mood: 'sad' }]);
+  });
+});
+
+describe('one artist', () => {
+  const byOne = ['o1', 'o2', 'o3'].map((id) =>
+    providerTrack(id, { artistName: 'Nina' }),
+  );
+
+  it('gets two places at most', async () => {
+    const { ann, ai, provider, find } = await start();
+    ai.answer = { searches: ['calm piano'], genre: null, mood: null };
+    provider.found['calm piano'] = byOne;
+    await expect(find(ann)).resolves.toMatchObject({
+      titles: ['Song o1', 'Song o2'],
+    });
+  });
+
+  it('gets more when that is who was asked for', async () => {
+    const { ann, ai, provider, find } = await start();
+    ai.answer = { searches: ['nina calm piano'], genre: null, mood: null };
+    provider.found['nina calm piano'] = byOne;
+    await expect(find(ann)).resolves.toMatchObject({
+      titles: ['Song o1', 'Song o2', 'Song o3'],
     });
   });
 });

@@ -635,18 +635,24 @@
 }
 
 .shelf__title,
+.search-heading,
 .page-title {
   font-weight: var(--font-weight-bold);
   letter-spacing: var(--letter-spacing-tight);
 }
 
-.shelf__title {
+.shelf__title,
+.search-heading {
   font-size: var(--font-size-xl);
 }
 
 .page-title {
   margin-bottom: var(--space-6);
   font-size: var(--font-size-title);
+}
+
+.search-heading {
+  margin-bottom: var(--space-4);
 }
 
 .shelf__scroller {

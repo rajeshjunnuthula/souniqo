@@ -13,7 +13,11 @@ const sentence = 'calm piano for studying';
 const answering = (text: string): object => ({
   candidates: [{ content: { parts: [{ text }] } }],
 });
-const good = { searches: ['calm piano', 'study music'], genre: 'Classical' };
+const good = {
+  searches: ['calm piano', 'study music'],
+  genre: 'Classical',
+  mood: 'calm',
+};
 
 function gemini(respond: (init: RequestInit) => Promise<Response>) {
   const fetchImpl = vi.fn((_url: string, init: RequestInit) => respond(init));
@@ -66,16 +70,20 @@ describe('GeminiInterpreter', () => {
     await expect(interpreter.interpret(sentence)).resolves.toEqual({
       searches: [],
       genre: null,
+      mood: null,
     });
   });
 
-  it('drops a genre that does not exist but keeps the searches', async () => {
+  it('drops a genre or mood that does not exist but keeps the searches', async () => {
     const { interpreter } = replying(
-      answering('{"searches":["calm piano"],"genre":"Invented"}'),
+      answering(
+        '{"searches":["calm piano"],"genre":"Invented","mood":"Invented"}',
+      ),
     );
     await expect(interpreter.interpret(sentence)).resolves.toEqual({
       searches: ['calm piano'],
       genre: null,
+      mood: null,
     });
   });
 

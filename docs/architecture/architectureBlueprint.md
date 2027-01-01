@@ -606,6 +606,7 @@ All public backend endpoints use `/v1`. Use OpenAPI generation from NestJS or sh
 |---|---|---|
 | `GET` | `/v1/tracks/search?q=&limit=&cursor=` | Search the provider (built, slice 2c) |
 | `GET` | `/v1/tracks/trending?genre=&limit=&cursor=` | Trending tracks, optional genre (built, 2c) |
+| `GET` | `/v1/tracks/mood` | 20 popular songs with a mood (built, 5e; see 11.2.1) |
 | `GET` | `/v1/tracks/:trackId` | Track details (built, 2c) |
 | `GET` | `/v1/tracks/:trackId/stream` | A fresh play link `{ url, expiresAt }` as JSON, never stored (built, 2c; replaces the "resolve a URL" step until playback sessions arrive in Phase 4) |
 | `POST` | `/v1/playback/events` | Report a song started or a listen ended (built, 4b; see 8.3). There are no playback sessions (ADR-022) |
@@ -686,7 +687,7 @@ What the code does today (ADR-024, ADR-025).
 | Method | Endpoint | Purpose |
 |---|---|---|
 | `GET` | `/v1/me/recommendations` | `{ basis, tracks }`: up to 20 songs with a `reason` each. `basis` is `taste`, or `trending` for someone we do not know yet. 30 a minute per IP |
-| `POST` | `/v1/ai/music-search` | Body `{ text }` (at most 200 characters). Answers `{ source: 'ai', searches, tracks }`, or `{ source: 'normalSearch', reason, tracks }` with reason `personalLimit`, `appLimit`, `unavailable` or `notMusic`. Always 200 unless Audius fails (502). 10 a minute per IP, and counted in the same per-person search limit as normal search |
+| `POST` | `/v1/ai/music-search` | Body `{ text }` (at most 200 characters). Answers `{ source: 'ai', searches, mood, tracks }`, or `{ source: 'normalSearch', reason, tracks }` with reason `personalLimit`, `appLimit`, `unavailable` or `notMusic`. Always 200 unless Audius fails (502). 10 a minute per IP, and counted in the same per-person search limit as normal search |
 
 `/v1/ai/recommendations/explain` is not built: the scoring already knows each reason.
 
@@ -835,9 +836,15 @@ The weights are starting guesses in `recommendationSettings.ts`, not measured. O
 1. The sentence (at most 200 characters) is looked up in Redis by hash and model; a saved answer is used for 7 days.
 2. The circuit breaker (3 failures, 1 minute) and the daily counters are checked: per person first, then everyone together. If Redis cannot count, the answer is no.
 3. Gemini gets fixed instructions and the sentence, never anything about the person. One try, 5 seconds, at most 200 tokens out. Measured on five sentences: about 270 tokens and one second each.
-4. The answer must fit our schema: at most three phrases of 60 characters, and a genre from our own list or none.
-5. Each phrase is an ordinary catalog search. The lists are mixed in turn, each song once, and filled up with popular songs of the genre. So the AI cannot invent a track.
+4. The answer must fit our schema: at most three phrases of 60 characters, and a genre and a mood from our own lists or none.
+5. Each phrase is an ordinary catalog search. Songs labelled with the mood are one more list (11.2.1). The lists are mixed in turn, each song once and at most two by one artist unless a search names them, and filled up with popular songs of the genre. So the AI cannot invent a track.
 6. In every other case a normal search answers, with the reason. Audius only finds songs matching every word, so when a sentence finds nothing its neighbouring word pairs are searched instead.
+
+#### 11.2.1 Songs by mood (as built, 5e)
+
+Audius labels songs with about 25 moods. We offer six and map each to **one** label: sad (Melancholy), romantic (Romantic), happy (Upbeat), calm (Peaceful), party (Energizing), angry (Aggressive). A second label per mood was tried and made the lists worse. `GET /v1/tracks/mood` takes the 50 most played songs with the label, leaves out spoken word and anything over 15 minutes, keeps two per artist and answers with 20. The page is cached for 3 hours and shared by everyone.
+
+`moodOfSearch` in `packages/contracts` decides, without AI, whether a search is only about a mood. The website then shows the row above the normal results; AI search uses it when Gemini cannot help. Limits: the labels are not always right, the words are English only, and everyone gets the same 20 songs.
 
 Logs never contain the sentence, the answer or the key. The website shows, before anything is sent, that the text goes to Google and may be used to improve its products (the free plan's terms). Model limits seen in AI Studio on 1 Jan 2027: 15 requests a minute and 500 a day. Google's day and our UTC day do not start together, so Google can still refuse; that is the `unavailable` case.
 
@@ -1150,10 +1157,11 @@ Built without BullMQ (decided 2026-12-24; the first plan had BullMQ, a sweeper a
 
 **Exit gate (revised):** the API stays responsive (a 79,500-request run with no errors); repeated and replayed events never change a counter twice (database, API and Chrome tests); events sent while the network or the API is down arrive afterwards (real Chrome). **Not tested:** many simultaneous plays of one song (10.3), and the e2-micro itself.
 
-### Phase 5 — Recommendations and Gemini — **Complete** (slices 5a to 5d; see ADR-024 and ADR-025)
+### Phase 5 — Recommendations and Gemini — **Complete** (slices 5a to 5e; see ADR-024 and ADR-025)
 
 - 5a: recommendations API, scored on request and cached. 5b: the "Made for you" shelf.
 - 5c: AI search API with daily limits, strict checking and a normal search as fallback. 5d: "Describe a mood" on the website, the privacy note and this documentation.
+- 5e: songs by mood ("sad", "love"), and at most two songs per artist in AI results.
 - Left out on purpose: a job runner, a recommendations table, AI-written reasons and pgvector (11.3).
 
 **Exit gate:** normal search and recommendations work without Gemini (tests and real Chrome); the model cannot fabricate catalog entries, because it only supplies search words. **Not tested:** many people using AI search at once.
@@ -1272,6 +1280,7 @@ Create one short ADR per decision, recording context, options, decision, trade-o
 | ADR-023 | Docker is for local development only. The API is deployed as plain Node under systemd on the e2-micro, built in CI and never on the 1 GB VM, started with `--max-old-space-size=256`. Reason: the VM has about 1 GB of RAM, the API needs 150 to 450 MB on its own (measured on a Mac, 14.4), and a container runtime would add its own cost; a simpler process is easier to measure. `infra/compose.yaml` stays for local Postgres and Redis. Revisit if the host changes (for example a platform that deploys containers). Decided 2026-12-24. | Accepted |
 | ADR-024 | Recommendations as built: worked out inside the request with plain weighted scoring and kept in Redis for 30 minutes. No job runner, no `recommendationItems` table and no pgvector: the first answer takes about two seconds and nothing has to be ready beforehand. Reasons are data from the scoring (`artist`, `genre`, `trending`), not AI text. Spoken word is left out. Trade-offs accepted: a new like can take 30 minutes to count, the first visit is slower, and the weights are unmeasured guesses. Revisit if the first answer becomes too slow, or if suggestions must be ready in advance. Details in 11.1. Decided 2027-01-01. | Accepted |
 | ADR-025 | AI search as built: Gemini turns a sentence into at most three searches and Audius finds the songs. Gemini gets the sentence only. `gemini-3.1-flash-lite` was chosen by measurement: about one second and 270 tokens, where two larger free models took from 6 seconds to over 4 minutes and allow 20 requests a day instead of 500. One try with no retry, because a normal search is a good fallback. Limits are counted in Redis (10 per person and 400 in total a day) and there is no `aiUsage` table. Options not chosen: free AI gateways such as FreeLLMAPI and OmniRoute (meant for personal use, one more service on a 1 GB server, and text sent to many companies). Details in 11.2. Decided 2027-01-01. | Accepted |
+| ADR-026 | Songs by mood come from Audius's own mood labels, one label per mood, and a fixed word list decides when a search is a mood. Options not chosen: asking Gemini for every search (uses up the daily allowance and sends ordinary searches to Google) and replacing the title matches (someone typing "love" may want a song called Love). Details in 11.2.1. Decided 2027-01-01. | Accepted |
 
 ---
 

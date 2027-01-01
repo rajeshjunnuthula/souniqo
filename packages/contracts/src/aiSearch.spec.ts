@@ -23,15 +23,17 @@ describe('aiSearchRequestSchema', () => {
 
 describe('aiSearchResultSchema', () => {
   it.each([
-    { source: 'ai', searches: ['calm piano'], tracks: [] },
+    { source: 'ai', searches: ['calm piano'], mood: null, tracks: [] },
+    { source: 'ai', searches: ['calm piano'], mood: 'calm', tracks: [] },
     { source: 'normalSearch', reason: 'personalLimit', tracks: [] },
   ])('accepts %o', (result) => {
     expect(aiSearchResultSchema.parse(result)).toEqual(result);
   });
 
   it.each([
-    { source: 'ai', searches: [], tracks: [] },
-    { source: 'ai', searches: ['a', 'b', 'c', 'd'], tracks: [] },
+    { source: 'ai', searches: [], mood: null, tracks: [] },
+    { source: 'ai', searches: ['a', 'b', 'c', 'd'], mood: null, tracks: [] },
+    { source: 'ai', searches: ['a'], mood: 'Melancholy', tracks: [] },
     { source: 'normalSearch', tracks: [] },
     { source: 'normalSearch', reason: 'other', tracks: [] },
   ])('refuses %o', (result) => {

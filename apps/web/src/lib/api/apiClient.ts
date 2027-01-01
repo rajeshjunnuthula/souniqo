@@ -4,6 +4,7 @@ import {
   trackPageResponseSchema,
   userResponseSchema,
   type LoginRequest,
+  type MusicMood,
   type PublicUser,
   type RegisterRequest,
   type SearchTracksQuery,
@@ -55,6 +56,8 @@ export interface ApiClient
     input?: TrendingInput,
     options?: CallOptions,
   ): Promise<TrackPage>;
+  /** One row of popular songs with a mood. */
+  moodTracks(mood: MusicMood, options?: CallOptions): Promise<TrackPage>;
   /** A fresh play link. Never keep one: ask again when it is needed. */
   streamLink(trackId: string, options?: CallOptions): Promise<StreamLink>;
 }
@@ -272,6 +275,17 @@ export function createApiClient(options: ApiClientOptions = {}): ApiClient {
           await authenticated(
             'GET',
             `${apiPaths.trendingTracks}${queryString(input)}`,
+            { signal },
+          ),
+          trackPageResponseSchema,
+        )
+      ).data,
+    moodTracks: async (mood, { signal } = {}) =>
+      (
+        await parsedBody(
+          await authenticated(
+            'GET',
+            `${apiPaths.moodTracks}${queryString({ mood })}`,
             { signal },
           ),
           trackPageResponseSchema,

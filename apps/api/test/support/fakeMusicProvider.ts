@@ -1,5 +1,6 @@
 import type { KeyValueStore } from '../../src/catalog/keyValueStore.js';
 import type {
+  MoodRequest,
   MusicProvider,
   PageRequest,
   ProviderTrack,
@@ -41,9 +42,11 @@ export class FakeMusicProvider implements MusicProvider {
   readonly id = 'audius';
   mode: FakeMode = 'working';
   tracks: ProviderTrack[] = [];
+  moodTracks: ProviderTrack[] = [];
   readonly calls = {
     search: [] as { query: string; page: PageRequest }[],
     trending: [] as TrendingRequest[],
+    mood: [] as MoodRequest[],
     track: [] as string[],
     stream: [] as string[],
   };
@@ -56,6 +59,11 @@ export class FakeMusicProvider implements MusicProvider {
   getTrending(request: TrendingRequest): Promise<ProviderTrackPage> {
     this.calls.trending.push(request);
     return this.page(request);
+  }
+
+  getByMood(request: MoodRequest): Promise<ProviderTrackPage> {
+    this.calls.mood.push(request);
+    return this.page(request, this.moodTracks);
   }
 
   getTrack(providerTrackId: string): Promise<ProviderTrack | undefined> {
@@ -75,12 +83,12 @@ export class FakeMusicProvider implements MusicProvider {
     return Promise.resolve({ url: fakeStreamUrl });
   }
 
-  private page(request: PageRequest): Promise<ProviderTrackPage> {
+  private page(
+    request: PageRequest,
+    tracks = this.tracks,
+  ): Promise<ProviderTrackPage> {
     this.failIfDown();
-    const slice = this.tracks.slice(
-      request.offset,
-      request.offset + request.limit,
-    );
+    const slice = tracks.slice(request.offset, request.offset + request.limit);
     return Promise.resolve({
       tracks: slice,
       fetchedCount: slice.length,

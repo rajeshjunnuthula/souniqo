@@ -3,6 +3,10 @@ export interface CatalogSettings {
   searchFreshSeconds: number;
   /** How long a trending page counts as fresh. */
   trendingFreshSeconds: number;
+  /** How long a mood's songs count as fresh. They are the most played ever, so they hardly change. */
+  moodFreshSeconds: number;
+  /** Longer than this is a DJ set or a mix, not a song for a mood. */
+  moodMaxDurationMs: number;
   /**
    * How long an old page is kept, to serve if the music service is down. Kept short on purpose:
    * every distinct search is a cache entry, so this bounds how much Redis memory searches can use.
@@ -21,6 +25,8 @@ const hourMs = 60 * 60 * 1000;
 export const defaultCatalogSettings: CatalogSettings = {
   searchFreshSeconds: 60,
   trendingFreshSeconds: 120,
+  moodFreshSeconds: 3 * 60 * 60,
+  moodMaxDurationMs: 15 * 60 * 1000,
   staleKeepSeconds: 6 * 60 * 60,
   trackRefreshAfterMs: 12 * hourMs,
   streamLinkLifetimeSeconds: 10 * 60,

@@ -7,7 +7,7 @@ import { InterpretationCache } from './interpretationCache.js';
 import { InterpretationError, type Interpretation } from './interpretation.js';
 
 const openMs = 1000;
-const answer: Interpretation = { searches: ['jazz'], genre: null };
+const answer: Interpretation = { searches: ['jazz'], genre: null, mood: null };
 
 function setUp() {
   const clock = { now: 0 };
@@ -19,7 +19,7 @@ function setUp() {
   const nothing = () => Promise.resolve({ tracks: [], nextCursor: null });
   const service = new AiSearchService({
     interpreter: { interpret },
-    catalog: { search: nothing, trending: nothing },
+    catalog: { search: nothing, trending: nothing, byMood: nothing },
     cache: {
       read: () => Promise.resolve(undefined),
       write: () => Promise.resolve(),

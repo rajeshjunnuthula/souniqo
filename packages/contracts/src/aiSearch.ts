@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { searchTextSchema, trackSchema } from './catalog.js';
 import { envelopeOf } from './envelope.js';
+import { musicMoodSchema } from './mood.js';
 
 export const aiSearchTextMaxLength = 200;
 export const aiSearchTrackCount = 20;
@@ -39,6 +40,8 @@ export const aiSearchResultSchema = z.discriminatedUnion('source', [
       .array(z.string().min(1).max(aiSearchPhraseMaxLength))
       .min(1)
       .max(aiSearchPhraseCount),
+    /** Popular songs of this mood are mixed in, whatever their titles say. */
+    mood: musicMoodSchema.nullable(),
     tracks: aiSearchTracksSchema,
   }),
   z.object({
