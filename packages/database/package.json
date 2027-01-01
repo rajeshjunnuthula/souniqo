@@ -2,6 +2,7 @@
   "name": "@souniqo/database",
   "version": "0.0.0",
   "private": true,
+  "license": "MIT",
   "description": "Prisma schema, migrations and database client for SOUNIQO",
   "type": "module",
   "main": "./dist/index.js",

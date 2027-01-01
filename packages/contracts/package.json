@@ -2,6 +2,7 @@
   "name": "@souniqo/contracts",
   "version": "0.0.0",
   "private": true,
+  "license": "MIT",
   "description": "Shared Zod schemas and inferred types for the SOUNIQO API",
   "type": "module",
   "main": "./dist/index.js",
