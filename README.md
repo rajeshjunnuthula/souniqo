@@ -1,6 +1,24 @@
 # SOUNIQO
 
-A web music discovery and streaming app. One TypeScript monorepo (pnpm + Turborepo).
+An open-source website for finding and playing music. The songs come from [Audius](https://audius.co), a free music service where artists upload their own work.
+
+![Searching for "happy" shows a row of happy songs above the usual results](docs/images/searchByMood.png)
+
+- **Search by feeling:** "sad" finds songs that are sad, not just songs with "sad" in the title.
+- **Describe a mood:** type "calm piano for studying" and Google Gemini turns it into searches. Optional: without a key it is a normal search.
+- **Made for you:** suggestions from what you like and play, with the reason for each. No AI involved.
+- **Your library:** likes, playlists and recently played.
+- **A player that keeps going** while you browse, with media keys and lock-screen controls.
+
+![Describing a mood finds songs for a whole sentence](docs/images/describeAMood.png)
+
+The screenshots use placeholder covers, because album art belongs to the artists.
+
+> SOUNIQO is a side project and is not online yet: you run it on your own computer. It is not affiliated with Audius or Google.
+
+## What is inside
+
+Next.js, NestJS, PostgreSQL (Prisma) and Redis in one TypeScript monorepo (pnpm + Turborepo).
 
 | Workspace            | What it is                                |
 | -------------------- | ----------------------------------------- |
@@ -21,13 +39,23 @@ A web music discovery and streaming app. One TypeScript monorepo (pnpm + Turbore
 ## Quick start
 
 ```bash
+git clone https://github.com/rajeshjunnuthula/souniqo.git
+cd souniqo
 pnpm install
 cp .env.example .env     # local development values; .env is git-ignored
+```
+
+Open `.env` and replace the value of `JWT_ACCESS_SECRET` with the output of `openssl rand -hex 32`. The API refuses to start with the placeholder. Then:
+
+```bash
 pnpm infra:up            # starts Postgres and Redis in Docker
+pnpm db:generate         # creates the database client
+pnpm db:migrateDeploy    # creates the tables
+pnpm build               # builds the shared packages once
 pnpm dev                 # web :3000, api :4000, worker
 ```
 
-Then open <http://localhost:3000>. The page shows whether the API is connected.
+Then open <http://localhost:3000> and create an account. Music works straight away. For AI search, add a free Gemini key (see [Recommendations and AI search](#recommendations-and-ai-search)).
 Health checks: <http://localhost:4000/health/live> and <http://localhost:4000/health/ready>.
 
 ## Commands (run from the repository root)
@@ -190,3 +218,11 @@ Rules that keep this working:
 ## Secrets
 
 Never commit real credentials. Only `.env.example` (names and local placeholders) is tracked.
+
+## Contributing
+
+Bug reports, ideas and pull requests are welcome: start with [CONTRIBUTING.md](CONTRIBUTING.md). Found a security problem? Please report it privately, as described in [SECURITY.md](SECURITY.md).
+
+## License
+
+The code is released under the [MIT License](LICENSE). That covers the code only: the music and artwork belong to their artists, and if you run SOUNIQO you need to follow the terms of [Audius](https://audius.co) and [Google Gemini](https://ai.google.dev/gemini-api/terms) yourself.

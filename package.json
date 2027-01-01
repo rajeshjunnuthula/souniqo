@@ -2,6 +2,7 @@
   "name": "souniqo",
   "version": "0.0.0",
   "private": true,
+  "license": "MIT",
   "description": "SOUNIQO: web music discovery and streaming app (monorepo)",
   "packageManager": "pnpm@12.29.0",
   "engines": {
