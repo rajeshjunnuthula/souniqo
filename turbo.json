@@ -17,10 +17,12 @@
       "dependsOn": ["^build"]
     },
     "test:e2e": {
-      "dependsOn": ["^build"]
+      "dependsOn": ["^build"],
+      "passThroughEnv": ["DATABASE_URL", "REDIS_URL"]
     },
     "test:integration": {
       "dependsOn": ["^build", "db:generate"],
+      "passThroughEnv": ["DATABASE_URL"],
       "cache": false
     },
     "dev": {

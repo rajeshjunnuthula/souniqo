@@ -21,15 +21,15 @@ Follow the [quick start](README.md#quick-start). You do not need any API key: mu
 
    ```bash
    pnpm format
+   pnpm build
    pnpm lint
    pnpm typecheck
-   pnpm build
    pnpm test
    pnpm test:integration
    pnpm test:e2e
    ```
 
-4. Open a pull request that says what changed and why. Add a screenshot if the page looks different.
+4. Open a pull request that says what changed and why. Add a screenshot if the page looks different. GitHub runs the same checks on it, and they must be green before it is merged.
 
 The tests use their own `souniqotest` database and a fake music service, so they never touch your development data or the internet.
 

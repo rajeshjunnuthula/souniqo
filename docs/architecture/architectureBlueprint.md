@@ -1171,7 +1171,7 @@ Built without BullMQ (decided 2026-12-24; the first plan had BullMQ, a sweeper a
 - Deploy Next.js to Vercel from the monorepo.
 - Set up the Google Cloud e2-micro VM (budget alert first), HTTPS for the API, process supervision and swap; deploy the API as plain Node under systemd (no Docker, ADR-023), built in CI and never on the VM; measure its memory on the real VM. Fall back to Render's free web service if needed.
 - Configure Neon and Upstash; re-check current free-tier limits.
-- Add CI checks and deployment gates.
+- CI checks: **built (6a, 2027-01-01)**. `.github/workflows/checks.yml` runs format, build, lint, types and all tests on every push and pull request, without secrets. Deployment gates are still to do.
 - Add k6 load tests for the expected traffic profile and the 1,000 virtual-user stress scenario, run from a location near the server and, separately, from a location representative of real users.
 - Test Redis and provider failure, process crashes, memory pressure and DB pool pressure.
 - Publish p50/p95/p99, error rate, memory, queue lag and backlog (if a job runner exists) and connection metrics.

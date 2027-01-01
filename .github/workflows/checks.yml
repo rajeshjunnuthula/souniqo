@@ -1,0 +1,76 @@
+# The same checks a contributor runs by hand (see CONTRIBUTING.md). They need no secrets: the tests
+# use a fake music service and a fake AI.
+name: Checks
+
+on:
+  push:
+    branches: ['**']
+  # A pull request is checked as it would be after merging, which a push to its branch does not show.
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  # A newer push replaces the run of an older one, except on main, where every commit gets a result.
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  checks:
+    name: Checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+
+    # The same images as infra/compose.yaml. The password is a throwaway for this run only.
+    services:
+      postgres:
+        image: pgvector/pgvector:pg17
+        env:
+          POSTGRES_USER: souniqo
+          POSTGRES_PASSWORD: souniqo_dev
+          POSTGRES_DB: souniqo
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U souniqo -d souniqo"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+
+    env:
+      DATABASE_URL: postgresql://souniqo:souniqo_dev@127.0.0.1:5432/souniqo
+      REDIS_URL: redis://127.0.0.1:6379
+      TURBO_TELEMETRY_DISABLED: 1
+
+    steps:
+      # Actions are pinned to a commit, because a version tag can be moved to other code.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Takes the pnpm version from `packageManager` in package.json.
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+
+      - run: pnpm format:check
+      # Before lint, which reads the types of the built packages and the generated database client.
+      - run: pnpm build
+      - run: pnpm lint
+      - run: pnpm typecheck
+      - run: pnpm test
+      - run: pnpm test:integration
+      - run: pnpm test:e2e

@@ -1,5 +1,7 @@
 # SOUNIQO
 
+[![Checks](https://github.com/rajeshjunnuthula/souniqo/actions/workflows/checks.yml/badge.svg?branch=main)](https://github.com/rajeshjunnuthula/souniqo/actions/workflows/checks.yml) [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+
 An open-source website for finding and playing music. The songs come from [Audius](https://audius.co), a free music service where artists upload their own work.
 
 ![Searching for "happy" shows a row of happy songs above the usual results](docs/images/searchByMood.png)
@@ -70,6 +72,12 @@ Health checks: <http://localhost:4000/health/live> and <http://localhost:4000/he
 | `pnpm test:e2e`                               | API end-to-end tests                  |
 | `pnpm format` / `pnpm format:check`           | Prettier                              |
 | `pnpm infra:up` / `infra:down` / `infra:logs` | Local Postgres + Redis                |
+
+## Automatic checks
+
+GitHub runs formatting, build, lint, type checks and all the tests on every push and pull request (`.github/workflows/checks.yml`), on a clean machine with its own Postgres and Redis. It needs no secrets: the tests use a fake music service and a fake AI. To run the same checks yourself, see [CONTRIBUTING.md](CONTRIBUTING.md#make-a-change).
+
+Lint needs `pnpm build` to have run once, because it reads the types of the built packages.
 
 ## Accounts and login
 
@@ -163,7 +171,7 @@ Strict by default, enforced by the compiler and the linter, so `pnpm typecheck` 
 - **Index signatures** use brackets (`process.env['X']`) so a typo is a compile error.
 - Lint runs with `--deny-warnings`: a warning fails the build.
 
-Maintainability patterns (explicit return types, unions over boolean flags, named constants, config-driven logic, shared API logic, `Pick`/`Omit`/`Partial`, dependency injection) are written up, with examples from this repo, in the project skill `.claude/skills/souniqo-code-patterns/SKILL.md`. It applies to this repository only, and a local, git-ignored `CLAUDE.md` at the repo root imports it, so it loads whenever Claude Code works here.
+Maintainability patterns (explicit return types, unions over boolean flags, named constants, config-driven logic, shared API logic, `Pick`/`Omit`/`Partial`, dependency injection) are written up, with examples from this repo, in the project skill `.claude/skills/souniqo-code-patterns/SKILL.md`. It applies to this repository only. `CLAUDE.md` at the repo root holds the working rules for Claude Code and imports the skill, so both load whenever it works here.
 
 ## Naming
 
