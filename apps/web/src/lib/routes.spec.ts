@@ -6,6 +6,13 @@ describe('searchHref', () => {
     expect(searchHref('lofi beats')).toBe('/search?q=lofi%20beats');
   });
 
+  it('says so when the text describes a mood', () => {
+    const params = new URL(searchHref('calm & slow', 'mood'), 'http://x')
+      .searchParams;
+    expect(params.get('q')).toBe('calm & slow');
+    expect(params.get('by')).toBe('mood');
+  });
+
   it('keeps characters that would change the address from doing so', () => {
     const href = searchHref('rock & roll #1 = 50%/日本');
     expect(href.startsWith(`${routes.search}?q=`)).toBe(true);

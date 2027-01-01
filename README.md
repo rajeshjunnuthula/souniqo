@@ -72,6 +72,20 @@ Four routes serve the music. All of them need a login; the audio itself is never
 - **Redis memory:** search pages are kept for 6 hours. On a hosted Redis (Upstash) set the eviction policy to `allkeys-lru` so a full database drops old entries instead of refusing writes.
 - **Tests:** `pnpm test:e2e` uses a fake music service, so it never touches the internet. `pnpm --filter @souniqo/api test:live` talks to the real Audius (about 10 requests) and fetches the first kilobyte of a real track. Run it after changing anything in `musicProviders/`.
 
+## Recommendations and AI search
+
+| Route                        | Answers                                                                                          |
+| ---------------------------- | ------------------------------------------------------------------------------------------------ |
+| `GET /v1/me/recommendations` | Up to 20 songs picked from what you like and play, each with the reason                          |
+| `POST /v1/ai/music-search`   | Up to 20 songs for a sentence (`{ "text": "calm piano for studying" }`), and how they were found |
+
+- **Recommendations** use plain scoring, no AI: favourite artists, favourite genres and popularity. Songs you already like, have in a playlist, played this week or skipped are left out, and so is spoken word. A set is kept in Redis for 30 minutes.
+- **AI search** sends Google Gemini the sentence and nothing else (no name, email or history). Gemini answers with up to three short searches; the songs themselves always come from Audius.
+- **Turning it on:** create a free key in [Google AI Studio](https://aistudio.google.com) and put it in `.env` as `GEMINI_API_KEY`. Without a key everything still works: an AI search is then a normal search.
+- **Limits:** `AI_SEARCHES_PER_PERSON_PER_DAY` (10) and `AI_SEARCHES_PER_DAY` (400, for everyone together; Google's free plan allowed this model 500 a day on 1 Jan 2027). Days are UTC. A sentence asked before is answered from Redis for 7 days and costs nothing.
+- **When the AI cannot help** (limit reached, slow, down, no key, or not about music) a normal search answers, and the page says why.
+- **Free plan and privacy:** Google may use what is sent on the free plan to improve its products. The website says so before anything is typed.
+
 ## Your library (likes, history, playlists)
 
 Everything here needs a login and belongs to one person. Someone else's playlist answers 404, the same as one that does not exist.
@@ -132,14 +146,15 @@ Exceptions, because a tool or the language requires them: React components, clas
 
 Log in and you get the app: a sidebar on the left (Home, Search, your Library, your name and Log out), the player along the top, and the page below. On a phone the sidebar becomes a bar at the bottom with the player just above it. Visitors who are not logged in see only the landing page; any other page sends them to `/login`.
 
-| Page              | What it does                                                                                                                                                  |
-| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `/`               | A search box, then "Trending now" as a row of covers. The dropdown narrows it to one of 50 genres.                                                            |
-| `/search?q=...`   | Press Enter in the search box to see results as rows. "Load more" adds the next page. The words are in the address, so Back, Forward and sharing a link work. |
-| `/library/liked`  | Songs you liked, newest first, with Play and Shuffle.                                                                                                         |
-| `/library/recent` | What you played lately, each song once, with "2 hours ago" and how many times.                                                                                |
-| `/playlists/:id`  | One playlist: cover mosaic, name, "12 songs · 38 min", Play, Shuffle, and a "…" menu to rename or delete it.                                                  |
-| `/library`        | The same list as the sidebar's Library section, as a page. On a phone it is the third tab in the bottom bar.                                                  |
+| Page                    | What it does                                                                                                                                                         |
+| ----------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `/`                     | A search box, then "Made for you" (once you have liked or played something) and "Trending now" as rows of covers. The dropdown narrows trending to one of 50 genres. |
+| `/search?q=...`         | Press Enter in the search box to see results as rows. "Load more" adds the next page. The words are in the address, so Back, Forward and sharing a link work.        |
+| `/search?q=...&by=mood` | "Describe a mood" under the search box: songs for a sentence, with a line that says what was searched for.                                                           |
+| `/library/liked`        | Songs you liked, newest first, with Play and Shuffle.                                                                                                                |
+| `/library/recent`       | What you played lately, each song once, with "2 hours ago" and how many times.                                                                                       |
+| `/playlists/:id`        | One playlist: cover mosaic, name, "12 songs · 38 min", Play, Shuffle, and a "…" menu to rename or delete it.                                                         |
+| `/library`              | The same list as the sidebar's Library section, as a page. On a phone it is the third tab in the bottom bar.                                                         |
 
 - **Searching:** it runs on Enter or the search key, never while typing. That keeps well inside the limits (30 a minute per IP, 120 an hour per user).
 - **Playing:** press a cover or a row. The rest of that list becomes the queue, so Next and Previous move through it. Pressing the track that is already loaded pauses or resumes it. Music keeps playing while you move between pages, and stops when you log out.

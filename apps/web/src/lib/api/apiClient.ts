@@ -11,6 +11,7 @@ import {
   type TrackPage,
   type TrendingTracksQuery,
 } from '@souniqo/contracts';
+import { aiSearchApi, type AiSearchApi } from './aiSearchApi';
 import { ApiError, isAbortError } from './apiError';
 import type {
   CallOptions,
@@ -43,7 +44,8 @@ export type SearchInput = Pick<SearchTracksQuery, 'q' | 'cursor'> &
 export type TrendingInput = Pick<TrendingTracksQuery, 'genre' | 'cursor'> &
   Partial<Pick<TrendingTracksQuery, 'limit'>>;
 
-export interface ApiClient extends LibraryApi, PlaybackApi, RecommendationsApi {
+export interface ApiClient
+  extends LibraryApi, PlaybackApi, RecommendationsApi, AiSearchApi {
   register(input: RegisterRequest): Promise<PublicUser>;
   login(input: LoginRequest): Promise<PublicUser>;
   logout(): Promise<void>;
@@ -285,5 +287,6 @@ export function createApiClient(options: ApiClientOptions = {}): ApiClient {
     ...libraryApi(transport),
     ...playbackApi(transport),
     ...recommendationsApi(transport),
+    ...aiSearchApi(transport),
   };
 }

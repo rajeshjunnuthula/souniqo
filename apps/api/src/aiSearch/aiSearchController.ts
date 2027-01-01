@@ -22,7 +22,7 @@ export class AiSearchController {
     private readonly searchLimiter: Pick<UserRateLimiter, 'check'>,
   ) {}
 
-  /** A POST so the sentence stays out of addresses and logs. Nothing is created, hence 200. */
+  /** A POST because it can use up one of the day's questions. Nothing is created, hence 200. */
   @Throttle({ default: rateLimits.aiSearch })
   @HttpCode(200)
   @Post('music-search')
