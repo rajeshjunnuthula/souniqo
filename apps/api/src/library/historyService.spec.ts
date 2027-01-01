@@ -10,8 +10,6 @@ import { decodeTimeCursor, type TimeCursor } from './timeCursor.js';
 const now = Date.UTC(2026, 11, 23, 10, 0, 0);
 
 class FakeHistoryStore implements HistoryStore {
-  readonly known = new Set<string>();
-  readonly recorded: { userId: string; trackId: string; at: Date }[] = [];
   readonly pages: {
     userId: string;
     after: TimeCursor | undefined;
@@ -28,15 +26,6 @@ class FakeHistoryStore implements HistoryStore {
       throw this.failWith;
     }
   }
-  trackExists(trackId: string): Promise<boolean> {
-    this.maybeFail('trackExists');
-    return Promise.resolve(this.known.has(trackId));
-  }
-  record(userId: string, trackId: string, at: Date): Promise<void> {
-    this.maybeFail('record');
-    this.recorded.push({ userId, trackId, at });
-    return Promise.resolve();
-  }
   page(
     userId: string,
     after: TimeCursor | undefined,
@@ -50,32 +39,13 @@ class FakeHistoryStore implements HistoryStore {
 
 function setup() {
   const store = new FakeHistoryStore();
-  return { store, service: new HistoryService({ store, clock: () => now }) };
+  return { store, service: new HistoryService({ store }) };
 }
 
 const playedRow = (n: number, playCount = 1): HistoryRow => ({
   track: trackRow(uuid(n)),
   lastPlayedAt: new Date(now - n * 60_000),
   playCount,
-});
-
-describe('record', () => {
-  it('notes the play for the given user at the clock time', async () => {
-    const { store, service } = setup();
-    store.known.add(uuid(1));
-    await service.record(uuid(900), uuid(1));
-    expect(store.recorded).toEqual([
-      { userId: uuid(900), trackId: uuid(1), at: new Date(now) },
-    ]);
-  });
-
-  it('answers 404 for a song we do not have, and notes nothing', async () => {
-    const { store, service } = setup();
-    await expect(service.record(uuid(900), uuid(1))).rejects.toMatchObject({
-      code: 'NOT_FOUND',
-    });
-    expect(store.recorded).toEqual([]);
-  });
 });
 
 describe('list', () => {
@@ -128,17 +98,11 @@ describe('when the database cannot be reached', () => {
     });
 
   it.each([
-    [
-      'trackExists',
-      (service: HistoryService) => service.record(uuid(900), uuid(1)),
-    ],
-    ['record', (service: HistoryService) => service.record(uuid(900), uuid(1))],
     ['page', (service: HistoryService) => service.list(uuid(900), {})],
   ] as const)(
     "a failure of the store's %s call alone answers our own 503",
     async (method, run) => {
       const { store, service } = setup();
-      store.known.add(uuid(1));
       store.failWith = unreachable();
       store.failOnly = method;
       await expect(run(service)).rejects.toMatchObject({

@@ -17,7 +17,6 @@ export const rateLimits = {
   catalogStream: { limit: 60, ttl: minuteMs },
   /** Library writes (per IP): tighter than the general limit of 120, still far above what a person does by hand. */
   likesWrite: { limit: 60, ttl: minuteMs },
-  historyWrite: { limit: 200, ttl: minuteMs },
   /**
    * Playback events (per IP): a song makes two, and a browser catching up after being offline sends
    * a burst, so this is the most generous write limit.

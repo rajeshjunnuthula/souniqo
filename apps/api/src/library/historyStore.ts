@@ -1,6 +1,5 @@
 import type { PrismaClient } from '@souniqo/database';
 import type { TrackRow } from '../catalog/trackStore.js';
-import { recordPlayRow } from './playRow.js';
 import type { TimeCursor } from './timeCursor.js';
 
 export interface HistoryRow {
@@ -11,9 +10,6 @@ export interface HistoryRow {
 
 /** What "recently played" needs from the database. */
 export interface HistoryStore {
-  trackExists(trackId: string): Promise<boolean>;
-  /** Notes that the song started playing: one row per person and song, count plus one. */
-  record(userId: string, trackId: string, at: Date): Promise<void>;
   /** Songs, most recently played first, starting after `after`. */
   page(
     userId: string,
@@ -22,25 +18,10 @@ export interface HistoryStore {
   ): Promise<HistoryRow[]>;
 }
 
-type HistoryClient = Pick<
-  PrismaClient,
-  'track' | 'userTrackPlay' | '$executeRaw'
->;
+type HistoryClient = Pick<PrismaClient, 'userTrackPlay'>;
 
 export class PrismaHistoryStore implements HistoryStore {
   constructor(private readonly prisma: HistoryClient) {}
-
-  async trackExists(trackId: string): Promise<boolean> {
-    const found = await this.prisma.track.findUnique({
-      where: { id: trackId },
-      select: { id: true },
-    });
-    return found !== null;
-  }
-
-  async record(userId: string, trackId: string, at: Date): Promise<void> {
-    await recordPlayRow(this.prisma, userId, trackId, at);
-  }
 
   async page(
     userId: string,

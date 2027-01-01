@@ -1,5 +1,6 @@
-import type { StreamLink, Track } from '@souniqo/contracts';
+import type { PlaybackOutcome, StreamLink, Track } from '@souniqo/contracts';
 import { isAbortError } from '../api/apiError';
+import { ListenTracker, type ListenEnd } from './listenTracker';
 import { describeFailure } from './playbackFailure';
 import type { PlaybackStatus } from './playbackStatus';
 
@@ -55,6 +56,13 @@ export interface PlayerDeps {
    * the music carries on).
    */
   onTrackStarted?: (track: Track) => void;
+  /**
+   * Called once when a listen is over: the song finished, the listener moved on, or the player
+   * stopped (logout, tab closed). Says how long the song was really playing. A song that was skipped
+   * before it began playing has no listen, so nothing is reported for it. Must not throw (if it
+   * does, the music carries on).
+   */
+  onListenEnded?: (end: ListenEnd) => void;
 }
 
 /** What the page shows. A new object every time something that is shown changes. */
@@ -154,29 +162,36 @@ export class PlayerController {
   /** A song was started on purpose and has not yet been reported as playing. */
   private pendingReport = false;
   private readonly onTrackStarted: ((track: Track) => void) | undefined;
+  private readonly onListenEnded: ((end: ListenEnd) => void) | undefined;
+  private readonly listens: ListenTracker;
 
   private readonly handlers: Record<AudioEventName, () => void> = {
     playing: () => {
       this.reportStart();
+      this.listens.resume();
       this.recovering = false;
       this.consecutiveSkips = 0;
       this.update({ status: 'playing', message: undefined });
     },
     pause: () => {
+      this.listens.pause();
       // At the end of a track browsers send "pause" and then "ended"; "ended" does the work.
       if (this.core.status === 'playing' && !this.audio.ended) {
         this.update({ status: 'paused' });
       }
     },
     waiting: () => {
+      this.listens.pause();
       if (this.core.status === 'playing') {
         this.update({ status: 'loading' });
       }
     },
     ended: () => {
+      this.listens.pause();
       this.handleEnded();
     },
     error: () => {
+      this.listens.pause();
       if (this.hasSource) {
         this.handleAudioError();
       }
@@ -199,6 +214,8 @@ export class PlayerController {
     this.now = deps.now;
     this.settings = deps.settings ?? defaultPlayerSettings;
     this.onTrackStarted = deps.onTrackStarted;
+    this.onListenEnded = deps.onListenEnded;
+    this.listens = new ListenTracker(deps.now);
     for (const name of audioEvents) {
       this.audio.addEventListener(name, this.handlers[name]);
     }
@@ -240,7 +257,7 @@ export class PlayerController {
     }
     this.core = { ...this.core, queue: [...tracks] };
     this.consecutiveSkips = 0;
-    this.startSong(index);
+    this.startSong(index, 'skipped');
   }
 
   toggle(): void {
@@ -253,6 +270,7 @@ export class PlayerController {
         return;
       case 'playing':
         this.audio.pause();
+        this.listens.pause();
         this.update({ status: 'paused' });
         return;
       case 'loading':
@@ -271,7 +289,7 @@ export class PlayerController {
     const { index, queue } = this.core;
     if (index !== undefined && index + 1 < queue.length) {
       this.consecutiveSkips = 0;
-      this.startSong(index + 1);
+      this.startSong(index + 1, 'skipped');
     }
   }
 
@@ -285,7 +303,7 @@ export class PlayerController {
       index > 0 &&
       this.position.positionSeconds <= this.settings.restartAfterSeconds
     ) {
-      this.startSong(index - 1);
+      this.startSong(index - 1, 'skipped');
       return;
     }
     this.seek(0);
@@ -316,6 +334,7 @@ export class PlayerController {
 
   /** Stops everything and forgets the queue (for example when the listener logs out). */
   stop(): void {
+    this.endListen('stopped');
     this.pendingReport = false;
     this.cancelPending();
     this.audio.pause();
@@ -333,6 +352,14 @@ export class PlayerController {
     this.publish();
   }
 
+  /**
+   * Ends the listen that is going on, as "stopped", without touching the queue or the audio. For when
+   * the page is going away: the music may or may not carry on, but what was heard so far is on record.
+   */
+  endCurrentListen(): void {
+    this.endListen('stopped');
+  }
+
   dispose(): void {
     this.stop();
     for (const name of audioEvents) {
@@ -344,25 +371,52 @@ export class PlayerController {
 
   // Starting a track -----------------------------------------------------------------------
 
-  /** Starts a song on purpose (chosen, or the next one): it will be reported once it really plays. */
-  private startSong(index: number): void {
+  /**
+   * Starts a song on purpose (chosen, or the next one): it will be reported once it really plays.
+   * `endingPrevious` says how the listen of the song before it ended, or nothing when that was
+   * already dealt with (it finished).
+   */
+  private startSong(
+    index: number,
+    endingPrevious: PlaybackOutcome | undefined,
+  ): void {
+    if (endingPrevious !== undefined) {
+      this.endListen(endingPrevious);
+    }
     this.pendingReport = true;
     this.begin(index, 0, false);
   }
 
+  /** The song that was started on purpose is playing now: its listen begins, and it is reported. */
   private reportStart(): void {
     if (!this.pendingReport) {
       return;
     }
     this.pendingReport = false;
     const track = this.currentTrack();
-    if (track === undefined || this.onTrackStarted === undefined) {
+    if (track === undefined) {
+      return;
+    }
+    this.listens.begin(track);
+    if (this.onTrackStarted === undefined) {
       return;
     }
     try {
       this.onTrackStarted(track);
     } catch {
       // Keeping a note of what was played must never interrupt the music.
+    }
+  }
+
+  private endListen(outcome: PlaybackOutcome): void {
+    const end = this.listens.end(outcome);
+    if (end === undefined || this.onListenEnded === undefined) {
+      return;
+    }
+    try {
+      this.onListenEnded(end);
+    } catch {
+      // Same rule: reporting must never interrupt the music.
     }
   }
 
@@ -375,6 +429,7 @@ export class PlayerController {
     this.cancelPending();
     // The old sound stops now, not when the new link arrives some moments later.
     this.audio.pause();
+    this.listens.pause();
     const generation = this.generation;
     const pending = new AbortController();
     this.pendingLink = pending;
@@ -454,7 +509,8 @@ export class PlayerController {
         this.update({ status: 'error', message: tooManySkipsMessage });
         return;
       }
-      this.startSong(index + 1);
+      // A song that broke midway ends its listen here; a song that never played has none.
+      this.startSong(index + 1, 'stopped');
       this.update({
         message: `"${skippedTrack.title}" isn't available. Skipped to the next track.`,
       });
@@ -491,11 +547,14 @@ export class PlayerController {
     if (index === undefined) {
       return;
     }
+    this.endListen('completed');
     if (index + 1 < queue.length) {
-      this.startSong(index + 1);
+      this.startSong(index + 1, undefined);
       return;
     }
-    // The last track finished: stay on it, ready to play again from the start.
+    // The last track finished: stay on it, ready to play again from the start. Playing it again is a
+    // new listen.
+    this.pendingReport = true;
     this.hasSource = false;
     this.setPosition(0, this.position.durationSeconds);
     this.update({ status: 'paused' });
@@ -504,6 +563,7 @@ export class PlayerController {
   // Pausing and resuming -------------------------------------------------------------------
 
   private pauseWhileLoading(): void {
+    this.listens.pause();
     if (this.hasSource) {
       this.audio.pause();
       this.update({ status: 'paused' });

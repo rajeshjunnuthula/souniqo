@@ -19,6 +19,7 @@ import type {
   Transport,
 } from './apiTransport';
 import { libraryApi, type LibraryApi } from './libraryApi';
+import { playbackApi, type PlaybackApi } from './playbackApi';
 import { apiBasePath, apiPaths, streamLinkPath } from './apiPaths';
 
 const refreshRetryDelayMs = 150;
@@ -38,7 +39,7 @@ export type SearchInput = Pick<SearchTracksQuery, 'q' | 'cursor'> &
 export type TrendingInput = Pick<TrendingTracksQuery, 'genre' | 'cursor'> &
   Partial<Pick<TrendingTracksQuery, 'limit'>>;
 
-export interface ApiClient extends LibraryApi {
+export interface ApiClient extends LibraryApi, PlaybackApi {
   register(input: RegisterRequest): Promise<PublicUser>;
   login(input: LoginRequest): Promise<PublicUser>;
   logout(): Promise<void>;
@@ -278,5 +279,6 @@ export function createApiClient(options: ApiClientOptions = {}): ApiClient {
         )
       ).data,
     ...libraryApi(transport),
+    ...playbackApi(transport),
   };
 }

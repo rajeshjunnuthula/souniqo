@@ -129,6 +129,17 @@ describe('a visitor who is not logged in', () => {
   });
 });
 
+describe('a request from another website', () => {
+  it('is refused (the Origin check), and nothing is saved', async () => {
+    const res = await send(alice, startedBody(track(0).id)).set(
+      'Origin',
+      'https://evil.example',
+    );
+    expect(res.status).toBe(403);
+    expect(await ctx.prisma.playbackEvent.count()).toBe(0);
+  });
+});
+
 describe('a started event', () => {
   it('answers 201, saves the event, and counts one play', async () => {
     const song = track(0);

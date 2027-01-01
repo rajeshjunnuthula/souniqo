@@ -16,6 +16,7 @@ export const apiPaths = {
   likes: '/v1/me/likes',
   likeStatus: '/v1/me/likes/status',
   history: '/v1/me/history',
+  playbackEvents: '/v1/playback/events',
   playlists: '/v1/me/playlists',
 } as const;
 

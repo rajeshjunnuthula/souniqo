@@ -14,6 +14,8 @@ import {
 } from 'react';
 import type { ApiClient } from '@/lib/api/apiClient';
 import { defaultApiClient } from '@/lib/api/defaultClient';
+import { PlaybackReporter } from '@/lib/playback/playbackReporter';
+import { randomUuid } from '@/lib/playback/uuid';
 import { bindMediaSession } from '@/lib/player/mediaSession';
 import {
   idlePosition,
@@ -53,6 +55,12 @@ const subscribeToNothing = (): (() => void) => noUnsubscribe;
 
 const PlayerContext = createContext<PlayerController | undefined>(undefined);
 
+/** The player and the reporter that tells the API what it plays; made and thrown away together. */
+interface Parts {
+  player: PlayerController;
+  reporter: PlaybackReporter;
+}
+
 export interface PlayerProviderProps {
   /** The API client to use; tests pass a fake. */
   client?: ApiClient;
@@ -68,9 +76,8 @@ export function PlayerProvider({
   children,
 }: PlayerProviderProps): ReactElement {
   const audioRef = useRef<HTMLAudioElement>(null);
-  const [controller, setController] = useState<PlayerController | undefined>(
-    undefined,
-  );
+  const [parts, setParts] = useState<Parts | undefined>(undefined);
+  const controller = parts?.player;
   const { state: auth } = useAuth();
 
   useEffect(() => {
@@ -78,15 +85,41 @@ export function PlayerProvider({
     if (audio === null) {
       return undefined;
     }
+    // Telling the API what was played is fire-and-forget: it must never get in the music's way. The
+    // reporter keeps events in the browser until they are accepted, so nothing is lost offline.
+    const reporter = new PlaybackReporter({
+      send: (event) => client.sendPlaybackEvent(event),
+      storage: browserStorage(),
+      now: () => Date.now(),
+      newId: () => randomUuid(window.crypto),
+      setTimer: (run, delayMs) => {
+        const timer = window.setTimeout(run, delayMs);
+        return () => {
+          window.clearTimeout(timer);
+        };
+      },
+    });
     const player = new PlayerController({
       audio,
       fetchLink: (trackId, signal) => client.streamLink(trackId, { signal }),
       now: () => Date.now(),
-      // Keeping a note of what was played is fire-and-forget: it must never get in the music's way.
       onTrackStarted: (song) => {
-        client.recordPlay(song.id).catch(() => undefined);
+        reporter.trackStarted(song);
+      },
+      onListenEnded: (end) => {
+        reporter.listenEnded(end);
       },
     });
+    // The page is going away: what was heard so far goes on record (in the outbox, to be sent now
+    // if the browser lets it, or the next time the site is opened).
+    const onPageHide = (): void => {
+      player.endCurrentListen();
+    };
+    const onOnline = (): void => {
+      reporter.flush();
+    };
+    window.addEventListener('pagehide', onPageHide);
+    window.addEventListener('online', onOnline);
     const storage = browserStorage();
     player.setVolume(readVolume(storage));
     let savedVolume = player.getSnapshot().volume;
@@ -102,20 +135,32 @@ export function PlayerProvider({
       'mediaSession' in navigator ? navigator.mediaSession : undefined,
       (init) => new MediaMetadata(init),
     );
-    setController(player);
+    setParts({ player, reporter });
     return () => {
+      window.removeEventListener('pagehide', onPageHide);
+      window.removeEventListener('online', onOnline);
       unbindKeys();
       stopSaving();
+      // Disposing the player records the end of any listen first, then the reporter stops.
       player.dispose();
-      setController(undefined);
+      reporter.dispose();
+      setParts(undefined);
     };
   }, [client]);
 
+  const userId = auth.status === 'authenticated' ? auth.user.id : undefined;
   useEffect(() => {
-    if (auth.status === 'anonymous') {
-      controller?.stop();
+    if (parts === undefined) {
+      return;
     }
-  }, [auth.status, controller]);
+    if (auth.status === 'anonymous') {
+      // Stop first: that records the end of the listen as the person who was listening.
+      parts.player.stop();
+      parts.reporter.setUser(undefined);
+    } else if (userId !== undefined) {
+      parts.reporter.setUser(userId);
+    }
+  }, [auth.status, userId, parts]);
 
   return (
     <PlayerContext.Provider value={controller}>

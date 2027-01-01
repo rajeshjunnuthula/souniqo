@@ -48,8 +48,6 @@ export interface LibraryApi {
     trackIds: readonly string[],
     options?: CallOptions,
   ): Promise<string[]>;
-  /** Notes that a song started playing. */
-  recordPlay(trackId: string, options?: CallOptions): Promise<void>;
   recentlyPlayed(
     input?: LibraryPageQuery,
     options?: CallOptions,
@@ -121,14 +119,6 @@ export function libraryApi(transport: Transport): LibraryApi {
           likeStatusResponseSchema,
         )
       ).data.likedTrackIds,
-    recordPlay: async (trackId, options) => {
-      await finish(
-        await send('POST', apiPaths.history, {
-          ...signalOf(options),
-          body: { trackId },
-        }),
-      );
-    },
     recentlyPlayed: async (input = {}, options) =>
       (
         await parse(
