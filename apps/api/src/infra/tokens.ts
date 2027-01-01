@@ -6,3 +6,5 @@ export const redisToken = Symbol('redis');
 export const musicProviderToken = Symbol('musicProvider');
 /** The Redis calls the catalog makes, with a short timeout. Tests replace it with a fake. */
 export const keyValueStoreToken = Symbol('keyValueStore');
+/** What turns a sentence into searches (Gemini, or undefined without a key). Tests replace it. */
+export const searchInterpreterToken = Symbol('searchInterpreter');

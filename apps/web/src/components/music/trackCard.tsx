@@ -6,7 +6,7 @@ import { Artwork } from './artwork';
 export interface TrackCardProps {
   track: Track;
   /** A short line under the artist, for example why the song was picked. */
-  note?: string;
+  note?: string | undefined;
   isCurrent: boolean;
   isPlaying: boolean;
   onPlay: (track: Track) => void;

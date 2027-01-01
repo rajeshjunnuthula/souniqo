@@ -94,6 +94,9 @@ function setup(
   const getTrending = vi
     .fn<MusicProvider['getTrending']>()
     .mockResolvedValue(pageOf([]));
+  const getByMood = vi
+    .fn<MusicProvider['getByMood']>()
+    .mockResolvedValue(pageOf([]));
   const getTrack = vi
     .fn<MusicProvider['getTrack']>()
     .mockResolvedValue(undefined);
@@ -106,6 +109,7 @@ function setup(
     id: 'audius',
     searchTracks,
     getTrending,
+    getByMood,
     getTrack,
     resolveStream,
   };
@@ -138,6 +142,9 @@ function setup(
       }
       const created = row(track.providerTrackId, {
         title: track.title,
+        artistName: track.artistName,
+        genre: track.genre,
+        durationMs: track.durationMs,
         isStreamable: true,
       });
       stored.set(created.id, created);
@@ -191,6 +198,7 @@ function setup(
     stored,
     searchTracks,
     getTrending,
+    getByMood,
     getTrack,
     resolveStream,
     saveAll,
@@ -573,6 +581,52 @@ describe('search: when things fail', () => {
       'rejected',
     ]);
     expect(t.searchTracks).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('byMood', () => {
+  it('asks once for a full page and keeps it for three hours', async () => {
+    const t = setup();
+    await t.service.byMood({ mood: 'sad', genre: 'Jazz' });
+    expect(t.getByMood).toHaveBeenCalledWith({
+      mood: 'sad',
+      genre: 'Jazz',
+      limit: 50,
+      offset: 0,
+    });
+    await t.service.byMood({ mood: 'sad' });
+    expect(t.cacheKeysRead).toEqual([
+      'catalog:mood:v1:sad:Jazz',
+      'catalog:mood:v1:sad:all',
+    ]);
+
+    const page = { tracks: [], nextCursor: null };
+    const hoursMs = 3 * 60 * 60 * 1000;
+    const fresh = setup({ cached: { page, ageMs: hoursMs - 1 } });
+    await fresh.service.byMood({ mood: 'sad' });
+    expect(fresh.getByMood).not.toHaveBeenCalled();
+    const old = setup({ cached: { page, ageMs: hoursMs } });
+    await old.service.byMood({ mood: 'sad' });
+    expect(old.getByMood).toHaveBeenCalledTimes(1);
+  });
+
+  it('leaves out spoken word, long mixes and a third song by one artist', async () => {
+    const t = setup();
+    const minuteMs = 60_000;
+    t.getByMood.mockResolvedValue(
+      pageOf([
+        providerTrack('talk', { genre: 'Podcasts' }),
+        providerTrack('set', { durationMs: 15 * minuteMs + 1 }),
+        providerTrack('long', { durationMs: 15 * minuteMs }),
+        ...['x', 'y', 'z'].map((id) =>
+          providerTrack(id, { title: id, artistName: 'One' }),
+        ),
+      ]),
+    );
+    const { tracks, nextCursor } = await t.service.byMood({ mood: 'sad' });
+    expect(tracks).toHaveLength(3);
+    expect(tracks.map(({ title }) => title).slice(1)).toEqual(['x', 'y']);
+    expect(nextCursor).toBeNull();
   });
 });
 

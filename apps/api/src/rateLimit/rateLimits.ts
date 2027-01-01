@@ -13,6 +13,7 @@ export const rateLimits = {
   /** Catalog calls (per IP). A search costs a call to the music service, so it is the tightest. */
   catalogSearch: { limit: 30, ttl: minuteMs },
   catalogTrending: { limit: 30, ttl: minuteMs },
+  catalogMood: { limit: 30, ttl: minuteMs },
   catalogTrack: { limit: 60, ttl: minuteMs },
   catalogStream: { limit: 60, ttl: minuteMs },
   /** Library writes (per IP): tighter than the general limit of 120, still far above what a person does by hand. */
@@ -26,6 +27,8 @@ export const rateLimits = {
   playlistsWrite: { limit: 60, ttl: minuteMs },
   /** Recommendations (per IP): one set can cost several calls to the music service. */
   recommendations: { limit: 30, ttl: minuteMs },
+  /** AI search (per IP): up to five music calls each. The daily limits are settings (see env.ts). */
+  aiSearch: { limit: 10, ttl: minuteMs },
   /**
    * Per logged-in user, whatever the IP. Every distinct search is kept in Redis for a few hours,
    * so a script making endless unique searches could fill it. Far above what a person does.

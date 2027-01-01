@@ -4,6 +4,7 @@ import {
   APP_GUARD as appGuard,
   APP_INTERCEPTOR as appInterceptor,
 } from '@nestjs/core';
+import { AiSearchModule } from './aiSearch/aiSearchModule.js';
 import { AuthGuard } from './auth/authGuard.js';
 import { AuthModule } from './auth/authModule.js';
 import { CatalogModule } from './catalog/catalogModule.js';
@@ -33,6 +34,7 @@ export class AppModule {
         LibraryModule,
         PlaybackModule,
         RecommendationModule,
+        AiSearchModule,
       ],
       providers: [
         { provide: appFilter, useClass: ApiExceptionFilter },

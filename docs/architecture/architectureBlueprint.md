@@ -1,7 +1,7 @@
 # SOUNIQO — System Architecture & Engineering Blueprint
 
 **Version:** 3.0  
-**Status:** Approved architecture baseline. Phases 0 to 4 are built (sections marked "as built" describe the code); Phase 5 is next and needs approval.  
+**Status:** Approved architecture baseline. Phases 0 to 5 are built (sections marked "as built" describe the code); Phase 6 is next and needs approval.  
 **Primary audience:** Claude Code implementation agent and product owner  
 **Product:** Web-based, AI-assisted music discovery and streaming application  
 **Repository strategy:** One TypeScript monorepo (`souniqo`, personal GitHub account)  
@@ -21,6 +21,7 @@ This document supersedes version 2.0 (written under the earlier working name Son
 7. **Gemini model ID** is no longer hard-coded; it must be confirmed in Google AI Studio before use.
 8. **Phase 4 without BullMQ (2026-12-24, ADR-022).** A playback event is written to PostgreSQL together with its counters in one transaction, so nothing is left to "process" later. There is no `processedEvents` table, sweeper, queue or playback-session table. Whether a job runner is needed at all is decided in Phase 5.
 9. **Docker is for local development only (2026-12-24, ADR-023).** The API is deployed as plain Node under systemd. There is no Dockerfile.
+10. **Phase 5 simplified (2027-01-01, ADR-024, ADR-025).** No job runner, no `recommendationItems` or `aiUsage` table, no pgvector yet, and no AI-written explanations. Recommendations are worked out on request and cached; Gemini only turns a sentence into searches.
 
 ---
 
@@ -36,8 +37,8 @@ This document supersedes version 2.0 (written under the earlier working name Son
 | ORM | **Prisma** (approved) | Schema, migrations and typed DB access; CLI and client pinned to the same stable 7.x |
 | Primary database | **PostgreSQL on Neon** | Durable source of truth |
 | Vector search | **pgvector on PostgreSQL** | Later-stage semantic retrieval for recommendations |
-| Cache | **Redis on Upstash** | Cache and the catalog's short-lived data. A job runner (BullMQ or something simpler) is decided in Phase 5, only if a job needs one (ADR-022) |
-| AI | **Gemini API** | Natural-language music discovery and optional recommendation explanations (exact model ID to be confirmed in Google AI Studio before use) |
+| Cache | **Redis on Upstash** | Cache and the catalog's short-lived data. There is no job runner: nothing needs one (ADR-022, ADR-024) |
+| AI | **Gemini API** | Turns a sentence into music searches (`gemini-3.1-flash-lite` by default, set by `GEMINI_MODEL`; ADR-025) |
 | Music catalog/stream | **Audius API** | Search, track metadata, and available playable streams |
 | Web hosting | **Vercel (Hobby)** | Next.js hosting, CDN and CI/CD for personal, non-commercial use |
 | API + worker hosting | **Google Cloud Always Free e2-micro VM** (one process) | NestJS API with the worker running in the same process; Render free web service is the fallback |
@@ -73,7 +74,7 @@ This document supersedes version 2.0 (written under the earlier working name Son
 | Architecture | Modular NestJS application; worker in the same process initially | Logical separation without premature microservices |
 | Initial deployment | One API+worker process on one e2-micro VM (1 GB RAM) | Add capacity only after measurements |
 
-These are **test goals and planning assumptions**, not a throughput guarantee. The planned host is a very small VM (shared vCPUs, 1 GB RAM), and the API (and a worker, if Phase 5 adds one) shares it, so sustained capacity may be well below the profile above. Actual capacity depends on API implementation, database query plans, memory pressure, Neon and Upstash limits, provider rate limits, network conditions and workload mix.
+These are **test goals and planning assumptions**, not a throughput guarantee. The planned host is a very small VM (shared vCPUs, 1 GB RAM), and the API (and a worker, if a later phase adds one) shares it, so sustained capacity may be well below the profile above. Actual capacity depends on API implementation, database query plans, memory pressure, Neon and Upstash limits, provider rate limits, network conditions and workload mix.
 
 Latency note: the 250 ms p95 targets in Section 15 describe the API server itself, **measured close to the server**. The VM must be in a US region, so users in India will see roughly 200 ms of extra network round-trip time on every API call. Audio is unaffected because it streams directly from the provider/CDN.
 
@@ -180,8 +181,8 @@ flowchart TB
 ### Important interpretation
 
 - The boxes inside **NestJS modular backend** are modules in one application, not separate network services.
-- `apps/worker` is a separately runnable process from the same monorepo. **Today it is a skeleton:** it boots, checks that Redis answers and shuts down cleanly, and runs no jobs. If Phase 5 adds background jobs, they may also be loaded inside the API process (a `RUN_WORKER` flag; **not built yet**), because a small free host cannot run two processes comfortably.
-- There is no job queue today. Playback events go straight to PostgreSQL with their counters (ADR-022). If Phase 5 needs background jobs, the runner is chosen then.
+- `apps/worker` is a separately runnable process from the same monorepo. **Today it is a skeleton:** it boots, checks that Redis answers and shuts down cleanly, and runs no jobs. If a later phase adds background jobs, they may also be loaded inside the API process (a `RUN_WORKER` flag; **not built yet**), because a small free host cannot run two processes comfortably.
+- There is no job queue today. Playback events go straight to PostgreSQL with their counters (ADR-022). Recommendations and AI search run inside the request (ADR-024, ADR-025).
 - The web app is deployed on Vercel. The NestJS API is a separate deployment on a different host. Vercel's web security features do not automatically protect a separately hosted API domain, so the API host needs its own TLS, rate limits and observability.
 
 ---
@@ -214,7 +215,7 @@ souniqo/
 │   ├── domain/                      # (later) Framework-independent business use cases
 │   ├── database/                    # (later) Prisma schema, migrations, DB client
 │   ├── music-providers/             # (later) Provider interface and Audius adapter
-│   ├── jobs/                        # (later, only if Phase 5 adds jobs) processors shared by api and worker
+│   ├── jobs/                        # (later, only if a later phase adds jobs) processors shared by api and worker
 │   └── shared/                      # (later) Small cross-platform utilities only
 │
 ├── infra/
@@ -254,7 +255,7 @@ souniqo/
 | `packages/domain` *(later)* | Use cases, domain rules, interfaces | Framework-specific controllers or UI |
 | `packages/database` *(later)* | Prisma schema/migrations and shared DB access | Frontend imports |
 | `packages/music-providers` *(later)* | Audius API integration and normalized provider contracts | Frontend-specific response models |
-| `packages/jobs` *(later, only if Phase 5 adds jobs)* | Job definitions and processors used by both the API process and `apps/worker` | Controllers, UI |
+| `packages/jobs` *(later, only if a later phase adds jobs)* | Job definitions and processors used by both the API process and `apps/worker` | Controllers, UI |
 | `packages/shared` *(later)* | Pure utilities safe for browser and server | Environment access or server secrets |
 
 ### Shared code policy
@@ -352,7 +353,7 @@ The API is stateless and responsible for:
 
 `apps/worker` is a separate entry point in the monorepo. **Today it is a skeleton (slice 1):** it boots, pings Redis and shuts down cleanly. It runs no queue and no job, because playback events need no background step (ADR-022).
 
-Phase 5 decides whether any job (recommendation refresh, provider metadata refresh, AI tasks, maintenance) needs a runner at all. If one does, the choice is made then: BullMQ, a plain timer in the API process, or something else, and that decision gets its own ADR. The API must keep serving normal read and playback requests when the worker is down or Redis is unavailable.
+Phase 5 decided that nothing needs a runner yet (ADR-024). If a job ever does, the choice is made then and gets its own ADR. The API must keep serving normal read and playback requests when the worker is down or Redis is unavailable.
 
 ---
 
@@ -368,8 +369,8 @@ All modules initially live inside one NestJS backend application and use explici
 | `MusicProvidersModule` | Audius client and normalized provider interface | `MusicProvider`, `AudiusProvider` |
 | `LibraryModule` | Likes, saved tracks and playlists | `playlists`, `playlistTracks`, `userTrackLikes` |
 | `PlaybackModule` | Playback events (as built, 4b): validation, idempotent durable insert, recently-played and daily counters in one transaction. Play links come from `CatalogModule` (2c) | `playbackEvents`, `userTrackPlays`, `dailyTrackStats` |
-| `RecommendationsModule` | Candidate generation, ranking, cache, vector retrieval later | `userPreferences`, `recommendationItems`, `trackEmbeddings` |
-| `AiModule` | Gemini request orchestration, schemas, rate limits and fallback | Gemini adapter, `aiUsage`, optional response cache |
+| `RecommendationModule` | Taste, candidates, ranking and cache (as built, 5a) | `userTrackLikes`, `playlistTracks`, `playbackEvents`, Redis |
+| `AiSearchModule` | Sentence to searches, daily limits, saved answers and the fallback (as built, 5c) | `GeminiInterpreter`, `CatalogModule`, Redis |
 | `HealthModule` | Liveness/readiness endpoints | dependency health checks |
 
 ### Module dependency direction
@@ -538,9 +539,9 @@ erDiagram
 | `playbackEvents` | Primary key `(userId, id)`; `trackId`, `type` (`started` or `ended`), `outcome` and `listenedMs` (only on `ended`), `occurredAt`, `receivedAt` | `id` is made in the browser, so a repeat cannot insert twice. Enums `playbackEventType` and `playbackOutcome`; a CHECK (`playbackEvents_shape_check`) says an `ended` event has an outcome and a listened time and a `started` event has neither. `timestamptz(3)`. Index `(userId, occurredAt DESC)`. The user is deleted with CASCADE; a song that has events cannot be deleted (RESTRICT) |
 | `dailyTrackStats` | Primary key `(trackId, statDate)`; `playCount`, `completionCount`, `skipCount`, `listenedMs` (BIGINT) | One row per song per UTC day, changed by an atomic upsert in the same transaction as the event. A CHECK (`dailyTrackStats_counts_check`) keeps counts from going negative. Index `(statDate, playCount DESC)` for trending. Derived data: the track FK is CASCADE |
 | `userPreferences` | `userId`, `preferredGenres`, `preferredArtists`, `updatedAt` | Initial preference signals; JSONB acceptable until query patterns justify normalization |
-| `recommendationItems` | `userId`, `trackId`, `score`, `reasonCode`, `source`, `generatedAt`, `expiresAt` | Index `(userId, generatedAt DESC)`; do not store only opaque AI prose |
-| `trackEmbeddings` | `trackId`, `embedding`, `model`, `generatedAt` | Optional pgvector table; only metadata-derived embeddings unless rights permit more |
-| `aiUsage` | `id`, `userId`, `task`, `model`, `createdAt`, `status`, `tokenCount` | Rate/cost accounting and abuse monitoring; record only required metadata |
+| `recommendationItems` (**not built**, ADR-024) | `userId`, `trackId`, `score`, `reasonCode`, `source`, `generatedAt`, `expiresAt` | Index `(userId, generatedAt DESC)`; do not store only opaque AI prose |
+| `trackEmbeddings` (**not built**) | `trackId`, `embedding`, `model`, `generatedAt` | Optional pgvector table; only metadata-derived embeddings unless rights permit more |
+| `aiUsage` (**not built**: daily counters live in Redis, ADR-025) | `id`, `userId`, `task`, `model`, `createdAt`, `status`, `tokenCount` | Rate/cost accounting and abuse monitoring; record only required metadata |
 
 ### 7.3 Indexing baseline
 
@@ -551,7 +552,6 @@ erDiagram
 - `userTrackLikes(userId, createdAt DESC)`.
 - `playbackEvents(userId, occurredAt DESC)`; its primary key `(userId, id)` is the idempotency rule.
 - `dailyTrackStats(statDate, playCount DESC)` if used by trending queries.
-- `recommendationItems(userId, generatedAt DESC)`.
 
 Indexes must be justified by real query predicates, joins or sorts. Every index has write and storage cost. Use `EXPLAIN (ANALYZE, BUFFERS)` on representative queries before/after adding indexes.
 
@@ -606,6 +606,7 @@ All public backend endpoints use `/v1`. Use OpenAPI generation from NestJS or sh
 |---|---|---|
 | `GET` | `/v1/tracks/search?q=&limit=&cursor=` | Search the provider (built, slice 2c) |
 | `GET` | `/v1/tracks/trending?genre=&limit=&cursor=` | Trending tracks, optional genre (built, 2c) |
+| `GET` | `/v1/tracks/mood` | 20 popular songs with a mood (built, 5e; see 11.2.1) |
 | `GET` | `/v1/tracks/:trackId` | Track details (built, 2c) |
 | `GET` | `/v1/tracks/:trackId/stream` | A fresh play link `{ url, expiresAt }` as JSON, never stored (built, 2c; replaces the "resolve a URL" step until playback sessions arrive in Phase 4) |
 | `POST` | `/v1/playback/events` | Report a song started or a listen ended (built, 4b; see 8.3). There are no playback sessions (ADR-022) |
@@ -681,11 +682,14 @@ What the code does today, verified by API tests against real Postgres and Redis,
 
 ### Recommendations and AI
 
+What the code does today (ADR-024, ADR-025).
+
 | Method | Endpoint | Purpose |
 |---|---|---|
-| `GET` | `/v1/me/recommendations` | Return precomputed/cached recommendations |
-| `POST` | `/v1/ai/music-search` | Parse natural-language intent into validated filters |
-| `POST` | `/v1/ai/recommendations/explain` | Explain already-selected recommendations |
+| `GET` | `/v1/me/recommendations` | `{ basis, tracks }`: up to 20 songs with a `reason` each. `basis` is `taste`, or `trending` for someone we do not know yet. 30 a minute per IP |
+| `POST` | `/v1/ai/music-search` | Body `{ text }` (at most 200 characters). Answers `{ source: 'ai', searches, mood, tracks }`, or `{ source: 'normalSearch', reason, tracks }` with reason `personalLimit`, `appLimit`, `unavailable` or `notMusic`. Always 200 unless Audius fails (502). 10 a minute per IP, and counted in the same per-person search limit as normal search |
+
+`/v1/ai/recommendations/explain` is not built: the scoring already knows each reason.
 
 ### Health
 
@@ -742,11 +746,11 @@ Redis is used for:
 - Cache-aside reads for track metadata, search, trending and recommendation results.
 - Short-lived locks for expensive refreshes where needed.
 - Rate-limit counters if the chosen rate-limit implementation uses Redis (today they are in memory).
-- Job state, only if Phase 5 adopts a Redis-based job runner.
+- Job state, only if a later phase adopts a Redis-based job runner.
 
 Redis is **not** the source of truth for accounts, playlists, likes, accepted listening events or durable recommendation records.
 
-On the Upstash free tier, watch the command quota and verify Upstash's current limits before relying on it. A queue library that polls Redis would add commands, which is one reason Phase 5 decides whether a job runner is needed at all. Set the eviction policy to `allkeys-lru` so a full database drops old entries instead of refusing writes.
+On the Upstash free tier, watch the command quota and verify Upstash's current limits before relying on it. A queue library that polls Redis would add commands, which is one reason to ask first whether a job runner is needed at all. Set the eviction policy to `allkeys-lru` so a full database drops old entries instead of refusing writes.
 
 ### 9.2 Cache keys and starting TTLs
 
@@ -760,9 +764,9 @@ On the Upstash free tier, watch the command quota and verify Upstash's current l
 
 These are starting values, not universal settings. Tune them from observed provider latency, data freshness requirements and cache hit ratio.
 
-### 9.3 Background jobs (none built; decided in Phase 5)
+### 9.3 Background jobs (none; decided in Phase 5)
 
-Phase 4 needs no background job (ADR-022). Phase 5 decides whether any of the jobs below needs a runner, and which one. The rule: a job gets a queue only if it cannot run inside the request that causes it and a plain timer in the API process is not enough. A candidate list, not a design:
+Phase 4 needs no background job (ADR-022). Phase 5 needed none either: recommendations take about two seconds the first time and are then cached, and an AI search is one short call (ADR-024). The rule for later: a job gets a queue only if it cannot run inside the request that causes it and a plain timer in the API process is not enough. A candidate list, not a design:
 
 | Possible job | Why it might need a runner | Retry policy if built |
 |---|---|---|
@@ -816,33 +820,33 @@ Implemented and tested with local Postgres and Redis in Docker (development only
 
 Gemini augments discovery; it does not determine whether a track exists or is playable.
 
-### 11.1 Baseline recommendation pipeline (no Gemini required)
+### 11.1 Recommendations (as built, 5a and 5b; no Gemini)
 
-1. Read user preference signals from likes, completed plays, skips and selected genres/artists.
-2. Generate candidates from provider trending tracks, related artists/genres, saved tracks and catalog metadata.
-3. Filter unavailable/non-streamable tracks and previously dismissed tracks.
-4. Score candidates with deterministic weighted ranking.
-5. Persist a bounded recommendation set in PostgreSQL.
-6. Cache the result in Redis.
-7. Refresh when preference thresholds are crossed or a scheduled refresh is due. Whether that needs a job runner is decided in Phase 5 (9.3).
+1. Read signals from Postgres: likes (5), songs in own playlists (3), finished (2), started (0.5) and skipped within 30 seconds (-2), from the last 90 days of listening. A signal halves in weight every 30 days.
+2. Add them up per artist and genre, and take the top three of each. Spoken word is ignored.
+3. Collect candidates from Audius: trending, trending per top genre, and a search per top artist (through the catalog's cache, up to 3 hours old).
+4. Leave out songs the person likes, has in a playlist, played in the last 7 days or skipped early, plus spoken word and second uploads of a song. At most two songs per artist.
+5. Score: 0.35 artist + 0.35 genre + 0.3 place in its list. The strongest part gives the `reason`.
+6. Keep the 20 best in Redis for 30 minutes. A newcomer's set or an incomplete one is not kept.
 
-Example conceptual score:
+The weights are starting guesses in `recommendationSettings.ts`, not measured. One genre can dominate the list. The website shows the set as "Made for you" on Home, and hides the shelf for newcomers and on failure.
 
-`score = genreAffinity + artistAffinity + recencyBonus + popularitySignal - skipPenalty`
+### 11.2 AI search (as built, 5c and 5d)
 
-Weights must be calibrated from actual app behavior; the formula is a starting model, not an asserted optimal algorithm.
+1. The sentence (at most 200 characters) is looked up in Redis by hash and model; a saved answer is used for 7 days.
+2. The circuit breaker (3 failures, 1 minute) and the daily counters are checked: per person first, then everyone together. If Redis cannot count, the answer is no.
+3. Gemini gets fixed instructions and the sentence, never anything about the person. One try, 5 seconds, at most 200 tokens out. Measured on five sentences: about 270 tokens and one second each.
+4. The answer must fit our schema: at most three phrases of 60 characters, and a genre and a mood from our own lists or none.
+5. Each phrase is an ordinary catalog search. Songs labelled with the mood are one more list (11.2.1). The lists are mixed in turn, each song once and at most two by one artist unless a search names them, and filled up with popular songs of the genre. So the AI cannot invent a track.
+6. In every other case a normal search answers, with the reason. Audius only finds songs matching every word, so when a sentence finds nothing its neighbouring word pairs are searched instead.
 
-### 11.2 Gemini responsibilities
+#### 11.2.1 Songs by mood (as built, 5e)
 
-The exact Gemini model ID and its free-tier limits must be **confirmed in Google AI Studio before use**; keep the model ID in configuration (`GEMINI_MODEL`), never hard-coded.
+Audius labels songs with about 25 moods. We offer six and map each to **one** label: sad (Melancholy), romantic (Romantic), happy (Upbeat), calm (Peaceful), party (Energizing), angry (Aggressive). A second label per mood was tried and made the lists worse. `GET /v1/tracks/mood` takes the 50 most played songs with the label, leaves out spoken word and anything over 15 minutes, keeps two per artist and answers with 20. The page is cached for 3 hours and shared by everyone.
 
-- Convert a request such as “instrumental tracks for a late-night drive” into a constrained JSON object: mood, activity, genre, energy, language and optional tempo preference.
-- Optionally explain why a set of existing recommended tracks matches a user's request.
-- Never invent track IDs, artists, playback URLs, availability or licensing rights.
-- Validate model output against a shared schema before using it.
-- Apply per-user quotas, request timeouts, output limits and rate limiting.
-- Cache only suitable outputs; do not share a personalized result across users accidentally.
-- If Gemini fails or reaches quota, fall back to regular search and deterministic recommendations.
+`moodOfSearch` in `packages/contracts` decides, without AI, whether a search is only about a mood. The website then shows the row above the normal results; AI search uses it when Gemini cannot help. Limits: the labels are not always right, the words are English only, and everyone gets the same 20 songs.
+
+Logs never contain the sentence, the answer or the key. The website shows, before anything is sent, that the text goes to Google and may be used to improve its products (the free plan's terms). Model limits seen in AI Studio on 1 Jan 2027: 15 requests a minute and 500 a day. Google's day and our UTC day do not start together, so Google can still refuse; that is the `unavailable` case.
 
 ### 11.3 pgvector rollout
 
@@ -940,10 +944,10 @@ flowchart TB
 | Component | Deployment | Notes |
 |---|---|---|
 | Next.js web | Vercel (Hobby), root `apps/web` | Hobby is for personal, non-commercial use. Separate Vercel project linked to the monorepo; use Turborepo-aware build commands |
-| NestJS API (+ worker if Phase 5 adds jobs) | Google Cloud Always Free e2-micro VM, one process, plain Node under systemd | No Docker (ADR-023). Built in CI, never on the 1 GB VM. A `RUN_WORKER` flag (not built yet) would load job processors inside the API process, and could later split them into `apps/worker` |
+| NestJS API (+ worker if a later phase adds jobs) | Google Cloud Always Free e2-micro VM, one process, plain Node under systemd | No Docker (ADR-023). Built in CI, never on the 1 GB VM. A `RUN_WORKER` flag (not built yet) would load job processors inside the API process, and could later split them into `apps/worker` |
 | API fallback | Render free web service | Sleeps after about 15 minutes idle; Render has no free background-worker service, so a worker, if one exists, must stay inside the API process there too |
 | PostgreSQL | Neon free tier | Pooled runtime connection; direct connection for migration tasks when needed |
-| Redis | Upstash free tier | Cache today (and job state only if Phase 5 adopts a Redis-based runner); eviction `allkeys-lru`; watch the command quota |
+| Redis | Upstash free tier | Cache today (and job state only if a later phase adopts a Redis-based runner); eviction `allkeys-lru`; watch the command quota |
 | Local development | Docker Compose (`infra/compose.yaml`) | Postgres (`pgvector/pgvector:pg17`) and Redis. Development only |
 
 ### 14.3 Free-tier caveat
@@ -966,7 +970,7 @@ If the VM proves too painful or too small, fall back to Render's free web servic
 ### 14.4 Running on a small VM (plain Node, no Docker)
 
 - **Plain Node under systemd** (ADR-023): a unit file with `Restart=always`, started on boot. The build happens elsewhere (CI or a laptop); the VM receives the built output and installs production dependencies only. **Never run `pnpm build` or `prisma generate` on the 1 GB VM.**
-- One Node process runs the HTTP API. If Phase 5 adds jobs, the processors can live in the same process (keep concurrency low).
+- One Node process runs the HTTP API. If a later phase adds jobs, the processors can live in the same process (keep concurrency low).
 - Start Node with `--max-old-space-size=256` (see the measurements below), add a swap file as a safety net, and set a systemd memory limit so the kernel never kills something else first.
 - Do not run Postgres, Redis or the web app on the VM. They live on Neon, Upstash and Vercel.
 - Graceful shutdown must stop accepting HTTP requests, let in-flight requests finish, and close the DB and Redis connections. The same code must still be able to run as two processes.
@@ -1005,14 +1009,15 @@ Use separate values for `development`, `preview/staging` and `production`:
 - `DATABASE_URL` — pooled PostgreSQL runtime URL.
 - `DIRECT_URL` — direct URL for migration tooling if needed.
 - `REDIS_URL` — Upstash or local Redis.
-- `RUN_WORKER` — **planned, not built.** Would load job processors inside the API process; it appears only if Phase 5 adds jobs.
+- `RUN_WORKER` — **planned, not built.** Would load job processors inside the API process; it appears only if a later phase adds jobs.
 - `JWT_ACCESS_SECRET` — server-only access token secret (at least 32 characters; the app rejects the placeholder).
 - `JWT_ACCESS_SECRET` is the only token secret: refresh tokens are opaque random values stored as hashes (see 12.1).
 - `API_URL` — web server only: where `/api/*` is forwarded. `WEB_ORIGIN` — the exact website origin the API accepts. `TRUST_PROXY_HOPS`, `RATE_LIMIT_ENABLED` — see 12.1.
 - `AUDIUS_API_KEY` — only in the location permitted by provider docs; centralize provider access.
 - `AUDIUS_BEARER_TOKEN` — server-only if the integration actually requires it.
-- `GEMINI_API_KEY` — server-only.
-- `GEMINI_MODEL` — model ID, confirmed in Google AI Studio.
+- `GEMINI_API_KEY` — server-only, optional. Without it every AI search is a normal search.
+- `GEMINI_MODEL` — model ID (default `gemini-3.1-flash-lite`).
+- `AI_SEARCHES_PER_PERSON_PER_DAY` (10), `AI_SEARCHES_PER_DAY` (400) — daily limits, UTC.
 - `WEB_ORIGIN` — allowed web origin.
 - `API_PUBLIC_URL` — canonical API base URL.
 - `APP_ENV` and `LOG_LEVEL`.
@@ -1152,15 +1157,14 @@ Built without BullMQ (decided 2026-12-24; the first plan had BullMQ, a sweeper a
 
 **Exit gate (revised):** the API stays responsive (a 79,500-request run with no errors); repeated and replayed events never change a counter twice (database, API and Chrome tests); events sent while the network or the API is down arrive afterwards (real Chrome). **Not tested:** many simultaneous plays of one song (10.3), and the e2-micro itself.
 
-### Phase 5 — Recommendations, Gemini and pgvector
+### Phase 5 — Recommendations and Gemini — **Complete** (slices 5a to 5e; see ADR-024 and ADR-025)
 
-- Decide whether any background job needs a runner at all, and which (9.3, ADR-022).
-- Implement deterministic recommendations first.
-- Confirm the Gemini model ID and free-tier limits in Google AI Studio; add intent parsing with strict schema validation and user quotas.
-- Add fallback behavior when Gemini fails.
-- Add pgvector only after a real metadata embedding corpus and query use case exist.
+- 5a: recommendations API, scored on request and cached. 5b: the "Made for you" shelf.
+- 5c: AI search API with daily limits, strict checking and a normal search as fallback. 5d: "Describe a mood" on the website, the privacy note and this documentation.
+- 5e: songs by mood ("sad", "love"), and at most two songs per artist in AI results.
+- Left out on purpose: a job runner, a recommendations table, AI-written reasons and pgvector (11.3).
 
-**Exit gate:** Normal search/recommendations work without Gemini; the model cannot fabricate playable catalog entries.
+**Exit gate:** normal search and recommendations work without Gemini (tests and real Chrome); the model cannot fabricate catalog entries, because it only supplies search words. **Not tested:** many people using AI search at once.
 
 ### Phase 6 — Deployment, observability and load tests
 
@@ -1195,7 +1199,7 @@ TECH STACK (approved baseline):
 - pnpm Workspaces + Turborepo monorepo
 - NestJS + TypeScript backend
 - Neon PostgreSQL + Prisma (pinned stable 7.x, CLI and client same version) + pgvector (later)
-- Upstash Redis (cache; a job runner is decided in Phase 5)
+- Upstash Redis (cache; there is no job runner)
 - Gemini API (model ID confirmed in Google AI Studio before use)
 - Audius API
 - Vercel for web hosting
@@ -1207,7 +1211,7 @@ MANDATORY ARCHITECTURE RULES:
 1. One monorepo; apps/web, apps/api and apps/worker are separate workspaces.
 2. Start with a modular monolith, not microservices.
 3. API and worker share domain packages, database package, contracts and provider adapters.
-   If Phase 5 adds jobs they may run in one process or two.
+   If a later phase adds jobs they may run in one process or two.
 4. PostgreSQL is the source of truth.
 5. Redis is a cache, not the only durable copy of business events.
 6. Accepted playback events are written to PostgreSQL with their counters in one
@@ -1226,7 +1230,7 @@ MANDATORY ARCHITECTURE RULES:
     requirement before enabling it.
 15. Do not claim performance or scalability without load-test evidence.
 
-CURRENT STATE: Phases 0 to 4 are built (see Section 17). Phase 5 needs approval. Do not
+CURRENT STATE: Phases 0 to 5 are built (see Section 17). Phase 6 needs approval. Do not
 create files outside the approved phase. Do not commit or push until the product owner
 has reviewed the changed files and test results.
 
@@ -1274,6 +1278,9 @@ Create one short ADR per decision, recording context, options, decision, trade-o
 | ADR-021 | Library as built: playlists are private only (no visibility column); "recently played" is one row per song with a play count, not a log (the log is Phase 4); a song appears once per playlist; limits of 100 playlists, 1,000 songs per playlist and pages of 50 live in `packages/contracts`; reordering is a position endpoint under a row lock with a deferrable unique `(playlistId, position)`, not a whole-list reorder; times that page lists are `timestamptz(3)` so a JavaScript cursor cannot skip rows; another person's playlist is a plain 404; the website keeps likes and playlists in plain classes (`LikeStates`, `PlaylistsStore`) and applies changes at once, rolling back with a notice when the server refuses; a play is reported once when a song starts, never on resume or retry, and a failure never interrupts the music. Details in 4.1.2 and 8.2. Decided 2026-12-23. | Accepted |
 | ADR-022 | Playback events as built: one `playbackEvents` table (kinds `started` and `ended`) and `dailyTrackStats`, written with the recently-played row in **one transaction**, idempotent by a browser-made event id (primary key `(userId, id)`, `ON CONFLICT DO NOTHING`, counters change only for a new row). No queue, sweeper, `processedEvents` or sessions table; Redis is never touched. A play counts at the start. `POST /v1/playback/events` replaces `POST /v1/me/history` (removed). The browser keeps unsent events in a localStorage outbox (200 events, 7 days), labelled per user, and measures only the time audio is really playing. Options not chosen: BullMQ with a sweeper (an extra moving part and Upstash commands for work that fits in the request), progress events (more traffic, little value), a sessions table. Trade-offs accepted: the listened time comes from the browser; the hot song's daily row is a contention point (unmeasured, 10.3); a killed phone tab loses an end event. Whether a job runner is needed is decided in Phase 5. Decided 2026-12-24. | Accepted |
 | ADR-023 | Docker is for local development only. The API is deployed as plain Node under systemd on the e2-micro, built in CI and never on the 1 GB VM, started with `--max-old-space-size=256`. Reason: the VM has about 1 GB of RAM, the API needs 150 to 450 MB on its own (measured on a Mac, 14.4), and a container runtime would add its own cost; a simpler process is easier to measure. `infra/compose.yaml` stays for local Postgres and Redis. Revisit if the host changes (for example a platform that deploys containers). Decided 2026-12-24. | Accepted |
+| ADR-024 | Recommendations as built: worked out inside the request with plain weighted scoring and kept in Redis for 30 minutes. No job runner, no `recommendationItems` table and no pgvector: the first answer takes about two seconds and nothing has to be ready beforehand. Reasons are data from the scoring (`artist`, `genre`, `trending`), not AI text. Spoken word is left out. Trade-offs accepted: a new like can take 30 minutes to count, the first visit is slower, and the weights are unmeasured guesses. Revisit if the first answer becomes too slow, or if suggestions must be ready in advance. Details in 11.1. Decided 2027-01-01. | Accepted |
+| ADR-025 | AI search as built: Gemini turns a sentence into at most three searches and Audius finds the songs. Gemini gets the sentence only. `gemini-3.1-flash-lite` was chosen by measurement: about one second and 270 tokens, where two larger free models took from 6 seconds to over 4 minutes and allow 20 requests a day instead of 500. One try with no retry, because a normal search is a good fallback. Limits are counted in Redis (10 per person and 400 in total a day) and there is no `aiUsage` table. Options not chosen: free AI gateways such as FreeLLMAPI and OmniRoute (meant for personal use, one more service on a 1 GB server, and text sent to many companies). Details in 11.2. Decided 2027-01-01. | Accepted |
+| ADR-026 | Songs by mood come from Audius's own mood labels, one label per mood, and a fixed word list decides when a search is a mood. Options not chosen: asking Gemini for every search (uses up the daily allowance and sends ordinary searches to Google) and replacing the title matches (someone typing "love" may want a song called Love). Details in 11.2.1. Decided 2027-01-01. | Accepted |
 
 ---
 
@@ -1306,13 +1313,13 @@ Create one short ADR per decision, recording context, options, decision, trade-o
 - [x] Events sent while offline or while the API is down arrive afterwards (browser outbox, real Chrome).
 - [x] One person's unsent events are never sent as another person (real Chrome).
 - [ ] The many-plays-of-one-song contention on `dailyTrackStats` is measured (Phase 6 load test).
-- [ ] The job-runner decision is made and recorded (Phase 5). If a runner is adopted: retry, poison-job handling, worker crash and graceful shutdown are tested, and `RUN_WORKER` works in single-process and split modes.
+- [x] The job-runner decision is made and recorded: none is needed (ADR-024).
 
 ### AI and resilience
-- [ ] Gemini keys are server-only and the model ID is confirmed and configured.
-- [ ] Model output is schema-validated.
-- [ ] Gemini failure does not break normal search/playback.
-- [ ] LLM cannot create fictional tracks or stream URLs.
+- [x] Gemini keys are server-only and the model ID is confirmed and configured.
+- [x] Model output is schema-validated.
+- [x] Gemini failure does not break normal search/playback.
+- [x] LLM cannot create fictional tracks or stream URLs.
 - [ ] Redis failure has bounded fallback behavior.
 
 ### Deployment and measurement
@@ -1335,7 +1342,7 @@ Use official documentation as the authoritative source for installation, API det
 - Turborepo on Vercel: https://vercel.com/docs/monorepos/turborepo
 - Vercel monorepos: https://vercel.com/docs/monorepos
 - NestJS queues: https://docs.nestjs.com/techniques/queues
-- BullMQ with NestJS (only if Phase 5 adopts it): https://docs.bullmq.io/guide/nestjs/
+- BullMQ with NestJS (only if a later phase adopts it): https://docs.bullmq.io/guide/nestjs/
 - Prisma documentation: https://www.prisma.io/docs
 - Neon connection pooling: https://neon.com/docs/connect/connection-pooling
 - Upstash Redis pricing/limits: https://upstash.com/docs/redis/overall/billing

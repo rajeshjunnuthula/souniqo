@@ -14,6 +14,9 @@ function innerProvider() {
   const getTrending = vi
     .fn<MusicProvider['getTrending']>()
     .mockResolvedValue(emptyPage);
+  const getByMood = vi
+    .fn<MusicProvider['getByMood']>()
+    .mockResolvedValue(emptyPage);
   const getTrack = vi
     .fn<MusicProvider['getTrack']>()
     .mockResolvedValue(undefined);
@@ -24,10 +27,18 @@ function innerProvider() {
     id: 'audius',
     searchTracks,
     getTrending,
+    getByMood,
     getTrack,
     resolveStream,
   };
-  return { provider, searchTracks, getTrending, getTrack, resolveStream };
+  return {
+    provider,
+    searchTracks,
+    getTrending,
+    getByMood,
+    getTrack,
+    resolveStream,
+  };
 }
 
 /** A budget whose counter starts at `startAt` (the next call is startAt + 1). */
@@ -79,6 +90,8 @@ const calls = {
     p.searchTracks('x', { limit: 1, offset: 0 }),
   trending: (p: BudgetedMusicProvider) =>
     p.getTrending({ limit: 1, offset: 0 }),
+  mood: (p: BudgetedMusicProvider) =>
+    p.getByMood({ mood: 'sad', limit: 1, offset: 0 }),
   track: (p: BudgetedMusicProvider) => p.getTrack('abc'),
   stream: (p: BudgetedMusicProvider) => p.resolveStream('abc'),
 };
@@ -100,10 +113,12 @@ describe('BudgetedMusicProvider', () => {
     expect(setup(0).provider.id).toBe('audius');
   });
 
-  it('refuses optional calls (trending, track refresh) from 95% of the allowance', async () => {
+  it('refuses optional calls (trending, moods, track refresh) from 95% of the allowance', async () => {
     expect(await refusedWithBudget(calls.trending, 93)).toBe(false); // this is call 94
     expect(await refusedWithBudget(calls.trending, 94)).toBe(true); // call 95
     expect(await refusedWithBudget(calls.track, 94)).toBe(true);
+    expect(await refusedWithBudget(calls.mood, 93)).toBe(false);
+    expect(await refusedWithBudget(calls.mood, 94)).toBe(true);
     expect(await refusedWithBudget(calls.trending, 99)).toBe(true);
   });
 

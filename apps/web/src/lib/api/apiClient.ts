@@ -4,6 +4,7 @@ import {
   trackPageResponseSchema,
   userResponseSchema,
   type LoginRequest,
+  type MusicMood,
   type PublicUser,
   type RegisterRequest,
   type SearchTracksQuery,
@@ -11,6 +12,7 @@ import {
   type TrackPage,
   type TrendingTracksQuery,
 } from '@souniqo/contracts';
+import { aiSearchApi, type AiSearchApi } from './aiSearchApi';
 import { ApiError, isAbortError } from './apiError';
 import type {
   CallOptions,
@@ -43,7 +45,8 @@ export type SearchInput = Pick<SearchTracksQuery, 'q' | 'cursor'> &
 export type TrendingInput = Pick<TrendingTracksQuery, 'genre' | 'cursor'> &
   Partial<Pick<TrendingTracksQuery, 'limit'>>;
 
-export interface ApiClient extends LibraryApi, PlaybackApi, RecommendationsApi {
+export interface ApiClient
+  extends LibraryApi, PlaybackApi, RecommendationsApi, AiSearchApi {
   register(input: RegisterRequest): Promise<PublicUser>;
   login(input: LoginRequest): Promise<PublicUser>;
   logout(): Promise<void>;
@@ -53,6 +56,8 @@ export interface ApiClient extends LibraryApi, PlaybackApi, RecommendationsApi {
     input?: TrendingInput,
     options?: CallOptions,
   ): Promise<TrackPage>;
+  /** One row of popular songs with a mood. */
+  moodTracks(mood: MusicMood, options?: CallOptions): Promise<TrackPage>;
   /** A fresh play link. Never keep one: ask again when it is needed. */
   streamLink(trackId: string, options?: CallOptions): Promise<StreamLink>;
 }
@@ -275,6 +280,17 @@ export function createApiClient(options: ApiClientOptions = {}): ApiClient {
           trackPageResponseSchema,
         )
       ).data,
+    moodTracks: async (mood, { signal } = {}) =>
+      (
+        await parsedBody(
+          await authenticated(
+            'GET',
+            `${apiPaths.moodTracks}${queryString({ mood })}`,
+            { signal },
+          ),
+          trackPageResponseSchema,
+        )
+      ).data,
     streamLink: async (trackId, { signal } = {}) =>
       (
         await parsedBody(
@@ -285,5 +301,6 @@ export function createApiClient(options: ApiClientOptions = {}): ApiClient {
     ...libraryApi(transport),
     ...playbackApi(transport),
     ...recommendationsApi(transport),
+    ...aiSearchApi(transport),
   };
 }

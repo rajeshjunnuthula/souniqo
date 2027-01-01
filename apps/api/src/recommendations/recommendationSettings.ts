@@ -35,7 +35,6 @@ export const recommendationSettings = {
   minAffinity: 0.2,
   topArtists: 3,
   topGenres: 3,
-  maxTracksPerArtist: 2,
   /** A song played this recently is not recommended. */
   justPlayedMs: 7 * dayMs,
   /** How many songs to ask for from each source. */

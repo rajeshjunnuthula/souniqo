@@ -7,8 +7,10 @@ import {
   recommendationSettings,
   scoreWeights,
 } from './recommendationSettings.js';
-import { isMusic } from './musicGenres.js';
-import { nameKey, type Taste } from './taste.js';
+import { isMusic } from '../catalog/musicGenres.js';
+import { pickVaried } from '../catalog/pickVaried.js';
+import { nameKey } from '../catalog/songKey.js';
+import type { Taste } from './taste.js';
 
 export interface Candidate {
   track: Track;
@@ -103,25 +105,8 @@ export function rank(
     .map((candidate) => scored(candidate, taste))
     .sort((a, b) => b.score - a.score || (a.track.id < b.track.id ? -1 : 1));
 
-  const picked: RecommendedTrack[] = [];
-  const perArtist = new Map<string, number>();
-  const titlesSeen = new Set<string>();
-  for (const { track } of best) {
-    const artist = nameKey(track.artistName);
-    const song = JSON.stringify([artist, nameKey(track.title)]);
-    const fromArtist = perArtist.get(artist) ?? 0;
-    if (
-      titlesSeen.has(song) ||
-      fromArtist >= recommendationSettings.maxTracksPerArtist
-    ) {
-      continue;
-    }
-    titlesSeen.add(song);
-    perArtist.set(artist, fromArtist + 1);
-    picked.push(track);
-    if (picked.length === count) {
-      break;
-    }
-  }
-  return picked;
+  return pickVaried(
+    best.map(({ track }) => track),
+    count,
+  );
 }

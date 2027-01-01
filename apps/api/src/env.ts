@@ -63,6 +63,30 @@ export const envSchema = z
       .min(1000)
       .max(100_000_000)
       .default(500_000),
+    // AI search. Without a key it is off, and every AI search is a normal search.
+    GEMINI_API_KEY: z
+      .string()
+      .trim()
+      .transform((value) => (value === '' ? undefined : value))
+      .optional(),
+    // Part of the address we call, so only a plain model name is allowed.
+    GEMINI_MODEL: z
+      .string()
+      .regex(/^[a-z0-9][a-z0-9.-]*$/, 'must be a model name')
+      .default('gemini-3.1-flash-lite'),
+    AI_SEARCHES_PER_PERSON_PER_DAY: z.coerce
+      .number()
+      .int()
+      .min(0)
+      .max(1000)
+      .default(10),
+    // For everyone together. Below the 500 a day Google allows the model for free (1 Jan 2027).
+    AI_SEARCHES_PER_DAY: z.coerce
+      .number()
+      .int()
+      .min(0)
+      .max(100_000)
+      .default(400),
     // Off only for automated tests. Production refuses to start with it off.
     RATE_LIMIT_ENABLED: z
       .enum(['true', 'false'])

@@ -11,12 +11,14 @@ import { vi } from 'vitest';
 import { AppModule } from '../../src/appModule.js';
 import { configureApp } from '../../src/configureApp.js';
 import type { Env } from '../../src/env.js';
+import type { SearchInterpreter } from '../../src/aiSearch/interpretation.js';
 import type { KeyValueStore } from '../../src/catalog/keyValueStore.js';
 import {
   keyValueStoreToken,
   musicProviderToken,
   prismaToken,
   redisToken,
+  searchInterpreterToken,
 } from '../../src/infra/tokens.js';
 import type { MusicProvider } from '../../src/musicProviders/musicProvider.js';
 import { makeTestEnv } from './testEnv.js';
@@ -38,6 +40,7 @@ export interface TestApp {
 export interface CatalogFakes {
   musicProvider?: MusicProvider;
   keyValueStore?: KeyValueStore;
+  searchInterpreter?: SearchInterpreter;
   /** What the health check and shutdown talk to; pass one that fails to simulate a Redis outage. */
   redis?: { ping: () => Promise<unknown>; quit: () => Promise<unknown> };
 }
@@ -79,6 +82,11 @@ export async function createTestApp(
     builder = builder
       .overrideProvider(keyValueStoreToken)
       .useValue(catalogFakes.keyValueStore);
+  }
+  if (catalogFakes.searchInterpreter !== undefined) {
+    builder = builder
+      .overrideProvider(searchInterpreterToken)
+      .useValue(catalogFakes.searchInterpreter);
   }
   const moduleRef = await builder.compile();
   const app = moduleRef.createNestApplication<NestExpressApplication>();

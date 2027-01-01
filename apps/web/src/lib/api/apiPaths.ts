@@ -13,6 +13,8 @@ export const apiPaths = {
   me: '/v1/me',
   searchTracks: '/v1/tracks/search',
   trendingTracks: '/v1/tracks/trending',
+  moodTracks: '/v1/tracks/mood',
+  aiSearch: '/v1/ai/music-search',
   likes: '/v1/me/likes',
   likeStatus: '/v1/me/likes/status',
   history: '/v1/me/history',

@@ -2,7 +2,9 @@ import { MusicProvider as ProviderId } from '@souniqo/database';
 import { z } from 'zod';
 import type { AudiusHttp, QueryParams } from './audiusHttp.js';
 import { normalizeAudiusTrack, normalizeAudiusTracks } from './audiusTrack.js';
+import type { MusicMood } from '@souniqo/contracts';
 import type {
+  MoodRequest,
   MusicProvider,
   PageRequest,
   ProviderTrack,
@@ -22,6 +24,19 @@ const paths = {
   track: (id: string): string => `/v1/tracks/${id}`,
   stream: (id: string): string => `/v1/tracks/${id}/stream`,
 } as const;
+
+/**
+ * Audius labels songs with one of about 25 moods. One label for each of ours: a second one filled
+ * the lists with songs that did not fit (measured on 1 Jan 2027).
+ */
+const moodLabels: Record<MusicMood, string> = {
+  sad: 'Melancholy',
+  romantic: 'Romantic',
+  happy: 'Upbeat',
+  calm: 'Peaceful',
+  party: 'Energizing',
+  angry: 'Aggressive',
+};
 
 /** Audius says 400 for an id it does not know, so these all mean "no such track". */
 const noSuchTrackStatuses: readonly number[] = [400, 404, 410];
@@ -52,6 +67,17 @@ export class AudiusProvider implements MusicProvider {
   getTrending(request: TrendingRequest): Promise<ProviderTrackPage> {
     return this.listTracks(paths.trending, {
       genre: request.genre,
+      ...pageParams(request),
+    });
+  }
+
+  getByMood(request: MoodRequest): Promise<ProviderTrackPage> {
+    return this.listTracks(paths.search, {
+      // Without a query Audius fails; with an empty one it lists everything with the label.
+      query: '',
+      mood: moodLabels[request.mood],
+      genre: request.genre,
+      sort_method: 'popular',
       ...pageParams(request),
     });
   }

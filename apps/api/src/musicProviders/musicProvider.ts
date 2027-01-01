@@ -1,4 +1,4 @@
-import type { Track } from '@souniqo/contracts';
+import type { MusicMood, Track } from '@souniqo/contracts';
 import type { MusicProvider as ProviderId } from '@souniqo/database';
 
 /** A track as our code sees it after a provider's data has been cleaned up. */
@@ -18,6 +18,11 @@ export interface PageRequest {
 }
 
 export interface TrendingRequest extends PageRequest {
+  genre?: string | undefined;
+}
+
+export interface MoodRequest extends PageRequest {
+  mood: MusicMood;
   genre?: string | undefined;
 }
 
@@ -42,6 +47,8 @@ export interface MusicProvider {
   readonly id: ProviderId;
   searchTracks(query: string, page: PageRequest): Promise<ProviderTrackPage>;
   getTrending(request: TrendingRequest): Promise<ProviderTrackPage>;
+  /** Songs labelled with a mood, most played first. */
+  getByMood(request: MoodRequest): Promise<ProviderTrackPage>;
   /** Undefined when the provider does not know the track. */
   getTrack(providerTrackId: string): Promise<ProviderTrack | undefined>;
   resolveStream(providerTrackId: string): Promise<StreamResolution>;
