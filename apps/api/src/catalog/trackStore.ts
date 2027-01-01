@@ -53,6 +53,16 @@ function uniqueByProviderId(tracks: readonly ProviderTrack[]): ProviderTrack[] {
   return unique;
 }
 
+/**
+ * Lists saved at the same time overlap. Writing in one agreed order means two of them can wait for
+ * each other's rows, but never both at once (a deadlock).
+ */
+function inWriteOrder(tracks: readonly ProviderTrack[]): ProviderTrack[] {
+  return [...tracks].sort((a, b) =>
+    a.providerTrackId < b.providerTrackId ? -1 : 1,
+  );
+}
+
 export class PrismaTrackStore implements TrackStore {
   constructor(
     private readonly prisma: StoreClient,
@@ -86,7 +96,7 @@ export class PrismaTrackStore implements TrackStore {
     );
     if (toInsert.length > 0) {
       const inserted = await this.prisma.track.createManyAndReturn({
-        data: toInsert.map((track) => ({
+        data: inWriteOrder(toInsert).map((track) => ({
           provider: track.provider,
           providerTrackId: track.providerTrackId,
           ...detailsOf(track, updatedAt),
@@ -116,7 +126,7 @@ export class PrismaTrackStore implements TrackStore {
     });
     if (changed.length > 0) {
       const updated = await this.prisma.$transaction(
-        changed.flatMap((track) => {
+        inWriteOrder(changed).flatMap((track) => {
           const row = rows.get(track.providerTrackId);
           return row === undefined
             ? []

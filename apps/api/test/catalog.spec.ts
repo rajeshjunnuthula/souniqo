@@ -176,6 +176,45 @@ describe('PrismaTrackStore (real Postgres)', () => {
     expect(results.every((rows) => rows.length === 20)).toBe(true);
   });
 
+  it('does not deadlock when overlapping lists are saved at once, new or due for a refresh', async () => {
+    const tracks = Array.from({ length: 50 }, (_, n) => track(`lock-${n}`));
+    const backwards = [...tracks].reverse();
+    const refreshEverything = new PrismaTrackStore(prisma, () => clock.time, 0);
+    for (let round = 0; round < 4; round++) {
+      // The first save of a round inserts; the second finds every row due for a refresh.
+      await prisma.track.deleteMany();
+      for (const phase of ['insert', 'refresh']) {
+        const saved = await Promise.all(
+          [tracks, backwards, tracks, backwards, tracks].map((list) =>
+            refreshEverything.saveAll(list),
+          ),
+        );
+        expect(
+          saved.map((rows) => rows.length),
+          phase,
+        ).toEqual([50, 50, 50, 50, 50]);
+      }
+    }
+  });
+
+  it('inserts in one agreed order, whatever order the list came in, and still answers in list order', async () => {
+    const insert = vi.spyOn(prisma.track, 'createManyAndReturn');
+    try {
+      const rows = await newStore().saveAll([
+        track('b'),
+        track('c'),
+        track('a'),
+      ]);
+      expect(rows.map((row) => row.providerTrackId)).toEqual(['b', 'c', 'a']);
+      expect(insert).toHaveBeenCalledTimes(1);
+      expect(insert.mock.calls[0]?.[0]).toMatchObject({
+        data: ['a', 'b', 'c'].map((id) => ({ providerTrackId: id })),
+      });
+    } finally {
+      insert.mockRestore();
+    }
+  });
+
   it('copes with another request saving the same tracks between our read and our insert', async () => {
     // Someone else saved a and b a moment ago, but our first read (already done) did not see them.
     const earlier = await newStore().saveAll([track('a'), track('b')]);

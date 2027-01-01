@@ -78,7 +78,11 @@ export class CatalogService {
 
   constructor(private readonly deps: CatalogDeps) {}
 
-  async search(query: SearchTracksQuery): Promise<TrackPage> {
+  /** `freshSeconds`: how old a cached page may be. A caller that can live with older ones saves calls. */
+  async search(
+    query: SearchTracksQuery,
+    freshSeconds = this.deps.settings.searchFreshSeconds,
+  ): Promise<TrackPage> {
     const { limit } = query;
     const offset = this.offsetOf(query.cursor);
     const text = normalizedSearchText(query.q);
@@ -88,18 +92,21 @@ export class CatalogService {
     }
     return this.page({
       key: `catalog:search:v1:${hashOf(text, limit, offset)}`,
-      freshSeconds: this.deps.settings.searchFreshSeconds,
+      freshSeconds,
       request: { limit, offset },
       fetch: () => this.deps.provider.searchTracks(text, { limit, offset }),
     });
   }
 
-  async trending(query: TrendingTracksQuery): Promise<TrackPage> {
+  async trending(
+    query: TrendingTracksQuery,
+    freshSeconds = this.deps.settings.trendingFreshSeconds,
+  ): Promise<TrackPage> {
     const { limit, genre } = query;
     const offset = this.offsetOf(query.cursor);
     return this.page({
       key: `catalog:trending:v1:${genre ?? 'all'}:${offset}:${limit}`,
-      freshSeconds: this.deps.settings.trendingFreshSeconds,
+      freshSeconds,
       request: { limit, offset },
       fetch: () => this.deps.provider.getTrending({ genre, limit, offset }),
     });
