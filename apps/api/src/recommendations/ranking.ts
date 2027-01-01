@@ -7,8 +7,9 @@ import {
   recommendationSettings,
   scoreWeights,
 } from './recommendationSettings.js';
-import { isMusic } from './musicGenres.js';
-import { nameKey, type Taste } from './taste.js';
+import { isMusic } from '../catalog/musicGenres.js';
+import { nameKey, songKey } from '../catalog/songKey.js';
+import type { Taste } from './taste.js';
 
 export interface Candidate {
   track: Track;
@@ -108,7 +109,7 @@ export function rank(
   const titlesSeen = new Set<string>();
   for (const { track } of best) {
     const artist = nameKey(track.artistName);
-    const song = JSON.stringify([artist, nameKey(track.title)]);
+    const song = songKey(track);
     const fromArtist = perArtist.get(artist) ?? 0;
     if (
       titlesSeen.has(song) ||

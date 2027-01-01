@@ -57,21 +57,19 @@ const pageLimitSchema = z.coerce
   .default(trackPageLimitDefault);
 
 /** Blank or whitespace-only text is refused here: the provider would answer it with results. */
-const searchTextSchema = z
-  .string()
-  .transform((text) => text.trim().replace(/\s+/g, ' '))
-  .pipe(
-    z
-      .string()
-      .min(1, 'Enter something to search for.')
-      .max(
-        searchQueryMaxLength,
-        `Use at most ${searchQueryMaxLength} characters.`,
-      ),
-  );
+export const searchTextSchema = (maxLength: number) =>
+  z
+    .string()
+    .transform((text) => text.trim().replace(/\s+/g, ' '))
+    .pipe(
+      z
+        .string()
+        .min(1, 'Enter something to search for.')
+        .max(maxLength, `Use at most ${maxLength} characters.`),
+    );
 
 export const searchTracksQuerySchema = z.object({
-  q: searchTextSchema,
+  q: searchTextSchema(searchQueryMaxLength),
   limit: pageLimitSchema,
   cursor: z.string().min(1).max(cursorMaxLength).optional(),
 });

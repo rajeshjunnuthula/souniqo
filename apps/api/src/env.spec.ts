@@ -57,6 +57,32 @@ describe('parseEnv', () => {
     );
   });
 
+  describe('AI search settings', () => {
+    it('is off without a key, with small daily limits', () => {
+      const env = parseEnv(valid);
+      expect(env.GEMINI_API_KEY).toBeUndefined();
+      expect(env.GEMINI_MODEL).toBe('gemini-3.1-flash-lite');
+      expect(env.AI_SEARCHES_PER_PERSON_PER_DAY).toBe(10);
+      expect(env.AI_SEARCHES_PER_DAY).toBe(400);
+    });
+
+    it('treats an empty key as no key, and trims a real one', () => {
+      const keyOf = (key: string): string | undefined =>
+        parseEnv({ ...valid, GEMINI_API_KEY: key }).GEMINI_API_KEY;
+      expect(keyOf('  ')).toBeUndefined();
+      expect(keyOf(' abc ')).toBe('abc');
+    });
+
+    it.each(['../other', 'a/b', 'model?x=1', ''])(
+      'refuses the model name "%s"',
+      (model) => {
+        expect(() => parseEnv({ ...valid, GEMINI_MODEL: model })).toThrowError(
+          /GEMINI_MODEL/,
+        );
+      },
+    );
+  });
+
   it('coerces the port from a string', () => {
     expect(parseEnv({ ...valid, API_PORT: '4100' }).API_PORT).toBe(4100);
   });

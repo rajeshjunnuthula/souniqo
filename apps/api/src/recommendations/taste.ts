@@ -1,5 +1,6 @@
 import { trendingGenreSchema, type TrendingGenre } from '@souniqo/contracts';
-import { isMusic } from './musicGenres.js';
+import { isMusic } from '../catalog/musicGenres.js';
+import { nameKey } from '../catalog/songKey.js';
 import {
   recommendationSettings,
   signalStrength,
@@ -23,11 +24,6 @@ export interface Taste {
   /** Strongest first, written the way the music service writes them. */
   topArtists: readonly string[];
   topGenres: readonly TrendingGenre[];
-}
-
-/** The same name in another case, Unicode form or spacing is the same name. */
-export function nameKey(name: string): string {
-  return name.normalize('NFKC').trim().replace(/\s+/g, ' ').toLowerCase();
 }
 
 function weightOf(signal: TasteSignal, now: number): number {

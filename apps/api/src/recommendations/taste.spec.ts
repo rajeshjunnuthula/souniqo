@@ -3,7 +3,8 @@ import {
   recommendationSettings,
   type SignalKind,
 } from './recommendationSettings.js';
-import { nameKey, tasteOf, type TasteSignal } from './taste.js';
+import { nameKey } from '../catalog/songKey.js';
+import { tasteOf, type TasteSignal } from './taste.js';
 
 const now = Date.UTC(2027, 0, 1);
 

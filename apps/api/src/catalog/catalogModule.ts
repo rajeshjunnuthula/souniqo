@@ -116,7 +116,7 @@ function createProvider(env: Env, store: KeyValueStore): MusicProvider {
       },
     },
   ],
-  // Recommendations are built from the same search and trending pages, and share the cache.
-  exports: [CatalogService, keyValueStoreToken],
+  // Recommendations and AI search use the same pages, cache and per-person search limit.
+  exports: [CatalogService, keyValueStoreToken, searchLimiterToken],
 })
 export class CatalogModule {}
