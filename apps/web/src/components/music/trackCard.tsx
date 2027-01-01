@@ -5,6 +5,8 @@ import { Artwork } from './artwork';
 
 export interface TrackCardProps {
   track: Track;
+  /** A short line under the artist, for example why the song was picked. */
+  note?: string;
   isCurrent: boolean;
   isPlaying: boolean;
   onPlay: (track: Track) => void;
@@ -13,6 +15,7 @@ export interface TrackCardProps {
 /** A big cover with the title under it, for the rows on the home page. Pressing the cover plays it. */
 export function TrackCard({
   track,
+  note,
   isCurrent,
   isPlaying,
   onPlay,
@@ -35,6 +38,9 @@ export function TrackCard({
       </button>
       <span className="track-card__title">{track.title}</span>
       <span className="track-card__artist">{track.artistName}</span>
+      {note === undefined ? null : (
+        <span className="track-card__note">{note}</span>
+      )}
     </li>
   );
 }
