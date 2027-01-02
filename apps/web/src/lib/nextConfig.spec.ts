@@ -1,3 +1,6 @@
+import { existsSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
 import vercelConfig from '../../../../vercel.json';
 import nextConfig from '../../next.config';
@@ -65,5 +68,12 @@ describe('the same rule on Vercel (vercel.json)', () => {
     expect(vercelConfig.services.api.rewrites).toEqual([
       { source: `${apiBasePath}/:path(.*)?`, destination: '/:path' },
     ]);
+  });
+
+  it('starts the API from a file that exists before the build (Vercel checks first)', () => {
+    const { root, entrypoint } = vercelConfig.services.api;
+    const repoRoot = fileURLToPath(new URL('../../../../', import.meta.url));
+    expect(entrypoint).not.toMatch(/^dist\//);
+    expect(existsSync(path.join(repoRoot, root, entrypoint))).toBe(true);
   });
 });
