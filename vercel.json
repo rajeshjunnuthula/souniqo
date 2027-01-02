@@ -17,7 +17,7 @@
     },
     "api": {
       "root": "apps/api",
-      "entrypoint": "dist/main.js",
+      "entrypoint": "vercelEntry.js",
       "buildCommand": "cd ../.. && pnpm exec turbo run build --filter=@souniqo/api",
       "rewrites": [
         {

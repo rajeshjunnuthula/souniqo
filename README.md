@@ -84,7 +84,7 @@ Lint needs `pnpm build` to have run once, because it reads the types of the buil
 The plan is one [Vercel](https://vercel.com) project for the website and the API, with the database on [Neon](https://neon.com) and Redis on [Upstash](https://upstash.com), all in Singapore. It is **not live yet**.
 
 - **`vercel.json`** sends `/api/*` to the API and everything else to the website. It uses Vercel Services, which is in Beta.
-- **The API runs from its own build output** (`apps/api/dist/main.js`). `vercel dev` recompiles the source in a way NestJS cannot use, so use `pnpm dev` for local work.
+- **The API runs from its own build output** (`apps/api/dist/main.js`), loaded by `apps/api/vercelEntry.js`, because Vercel looks for the start file before it builds. `vercel dev` recompiles the source in a way NestJS cannot use, so use `pnpm dev` for local work.
 - **Creating the tables** is a separate step that a person runs: `pnpm db:migrateDeploy` with `DIRECT_URL` set to Neon's direct address. The app itself uses the pooled address in `DATABASE_URL`.
 - **Settings for the API:** `APP_ENV=production`, `WEB_ORIGIN`, `DATABASE_URL`, `REDIS_URL`, `JWT_ACCESS_SECRET`, `TRUST_PROXY_HOPS=1` and, if you want AI search, `GEMINI_API_KEY`.
 
