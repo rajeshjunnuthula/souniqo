@@ -1,9 +1,22 @@
 import { createHash } from 'node:crypto';
-import type { ExecutionContext } from '@nestjs/common';
-import { ThrottlerModule } from '@nestjs/throttler';
+import {
+  Global,
+  Logger,
+  Module,
+  type DynamicModule,
+  type ExecutionContext,
+} from '@nestjs/common';
+import {
+  ThrottlerModule,
+  ThrottlerStorageService,
+  type ThrottlerStorage,
+} from '@nestjs/throttler';
+import type { Redis } from 'ioredis';
 import { AuthController } from '../auth/authController.js';
 import type { Env } from '../env.js';
+import { rateLimitStorageToken, redisToken } from '../infra/tokens.js';
 import { loginPerEmailName, rateLimits } from './rateLimits.js';
+import { SharedRateLimitStorage } from './sharedRateLimitStorage.js';
 
 /** The email in a login body, normalized the same way the API normalizes it. */
 function emailOf(body: unknown): string {
@@ -18,7 +31,7 @@ function emailOf(body: unknown): string {
   return '';
 }
 
-/** The account a login attempt is aimed at, hashed so no email address sits in the limiter's memory. */
+/** The account a login attempt is aimed at, hashed so no email address sits in the limiter's counters. */
 function emailTracker(req: Record<string, unknown>): string {
   const email = emailOf(req['body']);
   return email === ''
@@ -34,23 +47,50 @@ function isLoginHandler(context: ExecutionContext): boolean {
   );
 }
 
-/** In-memory limits: right for a single API process (our free VM). Redis-backed limits come if we scale out. */
-export function rateLimitModule(env: Env) {
+/** A Redis count that takes longer than this is given up on, and the count in memory decides. */
+const redisTimeoutMs = 250;
+
+@Global()
+@Module({
+  providers: [
+    {
+      provide: rateLimitStorageToken,
+      inject: [redisToken],
+      useFactory: (redis: Redis): ThrottlerStorage =>
+        new SharedRateLimitStorage({
+          redis,
+          local: new ThrottlerStorageService(),
+          timeoutMs: redisTimeoutMs,
+          now: () => Date.now(),
+          log: new Logger('RateLimit'),
+        }),
+    },
+  ],
+  exports: [rateLimitStorageToken],
+})
+export class RateLimitStorageModule {}
+
+export function rateLimitModule(env: Env): DynamicModule {
   const enabled = env.RATE_LIMIT_ENABLED;
-  return ThrottlerModule.forRoot({
-    throttlers: [
-      {
-        name: 'default',
-        ...rateLimits.general,
-        skipIf: () => !enabled,
-      },
-      {
-        name: loginPerEmailName,
-        ...rateLimits.loginPerEmail,
-        setHeaders: false,
-        skipIf: (context) => !enabled || !isLoginHandler(context),
-        getTracker: emailTracker,
-      },
-    ],
+  return ThrottlerModule.forRootAsync({
+    imports: [RateLimitStorageModule],
+    inject: [rateLimitStorageToken],
+    useFactory: (storage: ThrottlerStorage) => ({
+      storage,
+      throttlers: [
+        {
+          name: 'default',
+          ...rateLimits.general,
+          skipIf: () => !enabled,
+        },
+        {
+          name: loginPerEmailName,
+          ...rateLimits.loginPerEmail,
+          setHeaders: false,
+          skipIf: (context) => !enabled || !isLoginHandler(context),
+          getTracker: emailTracker,
+        },
+      ],
+    }),
   });
 }

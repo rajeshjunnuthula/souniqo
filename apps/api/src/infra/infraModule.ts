@@ -7,6 +7,7 @@ import {
   type OnModuleDestroy,
 } from '@nestjs/common';
 import { createPrismaClient } from '@souniqo/database';
+import { attachDatabasePool } from '@vercel/functions';
 import { Redis } from 'ioredis';
 import type { Env } from '../env.js';
 import { envToken, prismaToken, redisToken } from './tokens.js';
@@ -34,7 +35,9 @@ export class InfraModule implements OnModuleDestroy {
         { provide: envToken, useValue: env },
         {
           provide: prismaToken,
-          useFactory: () => createPrismaClient(env.DATABASE_URL),
+          useFactory: () =>
+            // Lets Vercel close idle connections before it pauses the app. Does nothing elsewhere.
+            createPrismaClient(env.DATABASE_URL, attachDatabasePool),
         },
         {
           provide: redisToken,

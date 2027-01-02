@@ -1,7 +1,7 @@
 # SOUNIQO — System Architecture & Engineering Blueprint
 
 **Version:** 3.0  
-**Status:** Approved architecture baseline. Phases 0 to 5 are built (sections marked "as built" describe the code); Phase 6 is next and needs approval.  
+**Status:** Approved architecture baseline. Phases 0 to 5 are built (sections marked "as built" describe the code); Phase 6 (deployment) is in progress.  
 **Primary audience:** Claude Code implementation agent and product owner  
 **Product:** Web-based, AI-assisted music discovery and streaming application  
 **Repository strategy:** One TypeScript monorepo (`souniqo`, personal GitHub account)  
@@ -15,13 +15,14 @@ This document supersedes version 2.0 (written under the earlier working name Son
 1. **Web only.** The native app (`apps/mobile`, React Native, Expo, Expo build services, secure-storage token handling and the native audio adapter) is removed from scope. Authentication is cookie based. A PWA ("Add to Home Screen") is possible later, and a native app could be added later as `apps/mobile` without restructuring the monorepo.
 2. **No Kafka.** Kafka, topics, consumer groups and the transactional outbox table are removed. Durable playback events live in PostgreSQL (`playbackEvents`), were first planned to be processed by BullMQ jobs with a sweeper (item 8 replaces that). Old Phase 5 (Kafka) is deleted, so old Phase 6 is now Phase 5 and old Phase 7 is now Phase 6.
 3. **Approved decisions.** Prisma is the approved ORM (ADR-005 is Accepted). Authentication is email + password (Argon2id) with short-lived access tokens and rotating refresh sessions delivered in HttpOnly cookies.
-4. **Hosting.** Web on Vercel (Hobby plan, personal non-commercial use). API and worker run as **one process** on a Google Cloud Always Free e2-micro VM, with a flag to split the worker out later. Render's free web service is the fallback.
+4. **Hosting.** Web on Vercel (Hobby plan, personal non-commercial use). API and worker run as **one process** on a Google Cloud Always Free e2-micro VM, with a flag to split the worker out later. Render's free web service is the fallback. *(The API part is replaced by item 11.)*
 5. **Phase 1 scope narrowed.** Only `apps/web`, `apps/api`, `apps/worker`, `packages/config` and `packages/contracts` are created at first. Other packages are added when a feature first needs them.
 6. **Capacity section made honest** about a single small VM and added latency from India.
 7. **Gemini model ID** is no longer hard-coded; it must be confirmed in Google AI Studio before use.
 8. **Phase 4 without BullMQ (2026-12-24, ADR-022).** A playback event is written to PostgreSQL together with its counters in one transaction, so nothing is left to "process" later. There is no `processedEvents` table, sweeper, queue or playback-session table. Whether a job runner is needed at all is decided in Phase 5.
-9. **Docker is for local development only (2026-12-24, ADR-023).** The API is deployed as plain Node under systemd. There is no Dockerfile.
+9. **Docker is for local development only (2026-12-24, ADR-023).** The API is deployed as plain Node under systemd. There is no Dockerfile. *(The systemd part is replaced by item 11.)*
 10. **Phase 5 simplified (2027-01-01, ADR-024, ADR-025).** No job runner, no `recommendationItems` or `aiUsage` table, no pgvector yet, and no AI-written explanations. Recommendations are worked out on request and cached; Gemini only turns a sentence into searches.
+11. **API on Vercel instead of a VM (2027-01-01, ADR-027).** The website and the API are one Vercel project in Singapore. There is no server to look after. This replaces the Google Cloud plan in items 4 and 9.
 
 ---
 
@@ -41,8 +42,8 @@ This document supersedes version 2.0 (written under the earlier working name Son
 | AI | **Gemini API** | Turns a sentence into music searches (`gemini-3.1-flash-lite` by default, set by `GEMINI_MODEL`; ADR-025) |
 | Music catalog/stream | **Audius API** | Search, track metadata, and available playable streams |
 | Web hosting | **Vercel (Hobby)** | Next.js hosting, CDN and CI/CD for personal, non-commercial use |
-| API + worker hosting | **Google Cloud Always Free e2-micro VM** (one process) | NestJS API with the worker running in the same process; Render free web service is the fallback |
-| Local infrastructure | **Docker Compose** (development only) | Postgres and Redis on a developer's machine. Production runs plain Node; there is no Dockerfile (ADR-023) |
+| API hosting | **Vercel** (same project as the website, Vercel Services) | NestJS API as one function; Render free web service is the fallback (ADR-027) |
+| Local infrastructure | **Docker Compose** (development only) | Postgres and Redis on a developer's machine. Production does not use Docker; there is no Dockerfile (ADR-023) |
 | Source control | **GitHub** | Single source repository, pull requests and CI |
 | Load testing | **k6** | Concurrency, latency and throughput experiments |
 
@@ -72,11 +73,11 @@ This document supersedes version 2.0 (written under the earlier working name Son
 | API traffic test | 20 requests/second sustained, 100 requests/second burst | Starting profile; likely to be reduced if the single small VM cannot hold it. Revise from measurements and real user journeys |
 | Media delivery | External provider/CDN | App infrastructure does not carry audio bytes |
 | Architecture | Modular NestJS application; worker in the same process initially | Logical separation without premature microservices |
-| Initial deployment | One API+worker process on one e2-micro VM (1 GB RAM) | Add capacity only after measurements |
+| Initial deployment | Website and API on Vercel's free plan, which starts and stops copies of the API as needed | Add capacity only after measurements |
 
-These are **test goals and planning assumptions**, not a throughput guarantee. The planned host is a very small VM (shared vCPUs, 1 GB RAM), and the API (and a worker, if a later phase adds one) shares it, so sustained capacity may be well below the profile above. Actual capacity depends on API implementation, database query plans, memory pressure, Neon and Upstash limits, provider rate limits, network conditions and workload mix.
+These are **test goals and planning assumptions**, not a throughput guarantee. The planned host is a free plan with a monthly CPU allowance, so sustained capacity may be well below the profile above. Actual capacity depends on API implementation, database query plans, memory pressure, Neon and Upstash limits, provider rate limits, network conditions and workload mix.
 
-Latency note: the 250 ms p95 targets in Section 15 describe the API server itself, **measured close to the server**. The VM must be in a US region, so users in India will see roughly 200 ms of extra network round-trip time on every API call. Audio is unaffected because it streams directly from the provider/CDN.
+Latency note: the 250 ms p95 targets in Section 15 describe the API itself, **measured close to it**. The API, Neon and Upstash are all planned for Singapore, so users in India pay one network round trip to Singapore on top. Measure both separately and report both. Audio is unaffected because it streams directly from the provider/CDN.
 
 **Do not claim any capacity figure without a load test on the deployed infrastructure.**
 
@@ -627,10 +628,10 @@ What the code does today, verified against the real Audius and in real Chrome (A
 | Track details | Read from Postgres by primary key (no separate Redis entry). A row older than 12 hours is refreshed from Audius; if that fails the stored copy is served. |
 | Play link | `resolveStream` asks Audius for the redirect, checks the address (https, no credentials, no IP address or internal name), and returns `{ url, expiresAt }`. It is never written to Postgres or Redis, and the response is `no-store`. A removed track answers 410 and is remembered as unplayable. |
 | Monthly budget | A Redis counter per month. Warnings at 80% and 95%; from 95% trending and track refreshes are refused; search stops only past 100%; play links are never refused. If the counter breaks, calls go through. |
-| Limits | Per IP: search and trending 30/min, track and play link 60/min. Per user: 120 searches an hour (the IP limiter runs before login is checked, so it cannot see the user). All in memory, like the auth limits. |
+| Limits | Per IP: search and trending 30/min, track and play link 60/min. Per user: 120 searches an hour (the IP limiter runs before login is checked, so it cannot see the user). The search limits are counted in Redis for all copies of the API, the others in memory (12.1). |
 | Errors | 400 `VALIDATION_ERROR` (with the field), 401, 404 `NOT_FOUND`, 410 `TRACK_UNAVAILABLE`, 429 `RATE_LIMITED`, 502 `UPSTREAM_UNAVAILABLE`, 503 `SERVICE_UNAVAILABLE`. |
 
-Redis memory is the one risk to watch: every distinct search is an entry kept for 6 hours. The per-user limit bounds one account; on Upstash also set the eviction policy to `allkeys-lru`.
+Redis memory is the one risk to watch: every distinct search is an entry kept for 6 hours. The per-user limit bounds one account; on Upstash also turn Eviction on.
 
 ### Library and playlists (built, slices 3a to 3c)
 
@@ -745,12 +746,12 @@ Redis is used for:
 
 - Cache-aside reads for track metadata, search, trending and recommendation results.
 - Short-lived locks for expensive refreshes where needed.
-- Rate-limit counters if the chosen rate-limit implementation uses Redis (today they are in memory).
+- Rate-limit counters for login, register, search and AI search (12.1).
 - Job state, only if a later phase adopts a Redis-based job runner.
 
 Redis is **not** the source of truth for accounts, playlists, likes, accepted listening events or durable recommendation records.
 
-On the Upstash free tier, watch the command quota and verify Upstash's current limits before relying on it. A queue library that polls Redis would add commands, which is one reason to ask first whether a job runner is needed at all. Set the eviction policy to `allkeys-lru` so a full database drops old entries instead of refusing writes.
+On the Upstash free tier, watch the command quota and verify Upstash's current limits before relying on it. A queue library that polls Redis would add commands, which is one reason to ask first whether a job runner is needed at all. Turn **Eviction** on so a full database drops old entries instead of refusing writes. (Upstash has one on/off switch, not a choice of policies.)
 
 ### 9.2 Cache keys and starting TTLs
 
@@ -892,12 +893,18 @@ What the code does today, verified in real Chrome through the `/api` proxy (ADR-
 | Rotation | Each refresh issues a new token in the same `familyId`. Replaying an old token after a 10 second grace revokes the whole family (theft detection). A replay inside the grace returns 409 `REFRESH_RETRY` (two tabs refreshing together). Concurrent refreshes have a single winner. |
 | Every request | `AuthGuard` checks the session row, so logout and revocation take effect at once. Default-deny with `@Public()` on the few open routes. |
 | CSRF | `OriginGuard`: any non-GET request must carry an `Origin` equal to `WEB_ORIGIN`. Together with SameSite this replaces a CSRF token. |
-| Rate limits (in memory) | Per IP: login 10/min, register 5/10 min, refresh 30/min, everything else 120/min. Per account (hashed email): 10 per 15 min. `Retry-After` is sent. `TRUST_PROXY_HOPS` decides whether `X-Forwarded-For` is trusted (0 = never). Production refuses to start with limits off. |
+| Rate limits | Per IP: login 10/min, register 5/10 min, refresh 30/min, everything else 120/min. Per account (hashed email): 10 per 15 min. `Retry-After` is sent. `TRUST_PROXY_HOPS` decides whether `X-Forwarded-For` is trusted (0 = never). Production refuses to start with limits off. |
 | Responses | `{ data, meta: { requestId } }`; errors `{ error: { code, message, requestId, details? } }`. The user object is an allow-list: `id`, `email`, `displayName`. |
 | Web client | One API client: single-flight session renewal on `ACCESS_TOKEN_EXPIRED`, one retry on `REFRESH_RETRY`, no loops, every answer validated with the shared Zod schemas. The renewal answer must be read to the end or its connection stays open. |
 | Refresh secret | There is no `JWT_REFRESH_SECRET`: refresh tokens are opaque and looked up by hash, so only `JWT_ACCESS_SECRET` exists. |
 
-The in-memory rate limiter is per process. It is correct while the API runs as one process (the e2-micro plan); moving to several instances needs a Redis-backed store.
+**Several copies of the API (6b).** Vercel can run more than one copy, so the limits that protect accounts and allowances (login, login per account, register, search, search per person, AI search) are counted in Redis for all copies together. The others are counted by each copy on its own, to save Redis commands.
+
+- Every call is counted in memory first. A caller that a copy already blocks never reaches Redis, so a flood cannot use up the free Redis commands.
+- If Redis is down, slow (over 250 ms) or out of commands, the count in memory decides. Limits get looser, but never disappear and never break a request.
+- Redis keys are hashes of the address or email. The per-person search counter uses the user id.
+- The Redis count uses fixed windows, so up to twice the limit can pass around the moment a window ends.
+- The circuit breaker and request pacer for Audius and Gemini are still per copy. That is acceptable: each copy protects itself, and the monthly and daily budgets are counted in Redis.
 
 ---
 
@@ -928,14 +935,14 @@ Use circuit breakers/timeouts around Audius and Gemini. Retry only transient fai
 
 ```mermaid
 flowchart TB
-  USERS[Web users]
-  USERS --> VERCEL[Vercel Project\napps/web - Next.js]
-  USERS --> APIHOST[API domain / HTTPS edge]
-  APIHOST --> VM[Google Cloud e2-micro VM\nNestJS API as plain Node under systemd]
-  VM --> NEON[(Neon PostgreSQL)]
-  VM --> UPSTASH[(Upstash Redis cache)]
-  VM --> AUDIUS[Audius API]
-  VM --> GEMINI[Gemini API]
+  USERS[Web users] --> ROUTE{One Vercel project, Singapore}
+  ROUTE -- "/api/*" --> API[apps/api - NestJS function]
+  ROUTE -- "everything else" --> WEB[apps/web - Next.js]
+  WEB -. status check, private .-> API
+  API --> NEON[(Neon PostgreSQL)]
+  API --> UPSTASH[(Upstash Redis)]
+  API --> AUDIUS[Audius API]
+  API --> GEMINI[Gemini API]
   USERS -. audio stream direct .-> CDN[Audius audio CDN]
 ```
 
@@ -943,53 +950,41 @@ flowchart TB
 
 | Component | Deployment | Notes |
 |---|---|---|
-| Next.js web | Vercel (Hobby), root `apps/web` | Hobby is for personal, non-commercial use. Separate Vercel project linked to the monorepo; use Turborepo-aware build commands |
-| NestJS API (+ worker if a later phase adds jobs) | Google Cloud Always Free e2-micro VM, one process, plain Node under systemd | No Docker (ADR-023). Built in CI, never on the 1 GB VM. A `RUN_WORKER` flag (not built yet) would load job processors inside the API process, and could later split them into `apps/worker` |
-| API fallback | Render free web service | Sleeps after about 15 minutes idle; Render has no free background-worker service, so a worker, if one exists, must stay inside the API process there too |
-| PostgreSQL | Neon free tier | Pooled runtime connection; direct connection for migration tasks when needed |
-| Redis | Upstash free tier | Cache today (and job state only if a later phase adopts a Redis-based runner); eviction `allkeys-lru`; watch the command quota |
+| Next.js web and NestJS API | One Vercel project (Hobby), region `sin1` | Two services in `vercel.json`. Hobby is for personal, non-commercial use. Services is in Beta |
+| API fallback | Render free web service | Sleeps after about 15 minutes idle. The website would then forward `/api/*` with its own rewrite and `API_URL`, as in local development |
+| Worker | Not deployed | Nothing needs a background job (ADR-022, ADR-024) |
+| PostgreSQL | Neon free tier, Singapore | Pooled address for the app, direct address for migrations |
+| Redis | Upstash free tier, Singapore | Cache, rate limits and daily counters. Eviction on; watch the command quota |
 | Local development | Docker Compose (`infra/compose.yaml`) | Postgres (`pgvector/pgvector:pg17`) and Redis. Development only |
 
-### 14.3 Free-tier caveat
+### 14.3 Free-tier limits
 
-A zero-cost demo deployment may be possible within current platform quotas, but nothing here is **guaranteed to stay free forever** or to be production-grade. Verify each provider's current pricing and limits before deploying.
+As read on the providers' pages on 2027-01-01. Free plans change, so check again before relying on them. Any paid hosting must be approved explicitly (ADR-012).
 
-Google Cloud Always Free e2-micro, as understood on 2026-12-18 (verify on Google's official page at deploy time):
-
-- 1 GB RAM and shared vCPUs; only in certain **US regions**.
-- Needs a Google Cloud billing account (card). **Create a budget alert before creating anything**, and avoid chargeable extras such as reserved static IPs or large disks.
-- Free outbound data transfer is small. JSON API traffic is light, but confirm the current allowance.
-- Users in India should expect about 200 ms of extra latency per API call.
-- The API must be served over **HTTPS** (a browser will not allow the HTTPS website to call a plain-HTTP API). This needs a domain name with a certificate, or an equivalent tunnel/proxy; confirm the approach at deploy time.
-- You operate the server: OS updates, process supervision (restart on crash/reboot), logs, a swap file as a memory safety net.
-
-Neon and Upstash free tiers have storage, compute and command limits; measure before relying on them. The e2-micro figures above (1 GB, shared vCPUs) come from third-party sources, so confirm them on Google's own page, or by measuring on a real VM, in Phase 6.
-
-If the VM proves too painful or too small, fall back to Render's free web service (accepting cold starts) or a low-cost always-on host. Any paid hosting must be approved explicitly (ADR-012).
-
-### 14.4 Running on a small VM (plain Node, no Docker)
-
-- **Plain Node under systemd** (ADR-023): a unit file with `Restart=always`, started on boot. The build happens elsewhere (CI or a laptop); the VM receives the built output and installs production dependencies only. **Never run `pnpm build` or `prisma generate` on the 1 GB VM.**
-- One Node process runs the HTTP API. If a later phase adds jobs, the processors can live in the same process (keep concurrency low).
-- Start Node with `--max-old-space-size=256` (see the measurements below), add a swap file as a safety net, and set a systemd memory limit so the kernel never kills something else first.
-- Do not run Postgres, Redis or the web app on the VM. They live on Neon, Upstash and Vercel.
-- Graceful shutdown must stop accepting HTTP requests, let in-flight requests finish, and close the DB and Redis connections. The same code must still be able to run as two processes.
-
-**What the API needed in memory (measured 2026-12-24).** Plain Node 26 on an Apple-silicon Mac against the local test database, with a load script of about 79,500 requests and 0 errors. This is **not** a measurement of the e2-micro: the VM has a different CPU, much less memory and shared vCPUs, so repeat it on the real VM in Phase 6.
-
-| Moment | Default Node | `--max-old-space-size=256` |
+| Provider | Per month | What to watch |
 |---|---|---|
-| Idle, just started | 165 MB | 153 MB |
-| Peak under heavy load plus a burst of logins | 448 MB | 319 MB |
-| Requests per second (this Mac, not the VM) | about 2,650 | about 2,650 |
+| Vercel Hobby | 4 hours of active CPU, 1M function calls, 100 GB of traffic | Over the limit the project can be paused. Password hashing costs the most CPU |
+| Neon | 100 compute-hours, 1 GB of storage, 5 GB of traffic | It sleeps after 5 idle minutes. An uptime check must call `/health/live`, never `/health/ready`, or the database never sleeps. The home page calls `/health/ready`, so a visit there wakes it |
+| Upstash | 500,000 commands, about 250 MB | Each shared rate limit costs one command per allowed call |
 
-Other figures: after the load stopped the process settled at 250 to 268 MB; each Argon2id login (19 MiB of memory) adds about 50 to 60 MB while it runs, so a burst of logins is the main memory risk (the rate limit on login and registration protects it); the worker skeleton idles at about 93 MB; a bare Node process is about 12 MB. Capping the heap trades a little garbage-collection time for a lower peak, which is the right trade on 1 GB. Docker would add its own daemon and a container layer on top of this, which is the reason it is left out (ADR-023).
+Storage is not the tight limit: measured with test data, a song takes about 330 bytes and a listen (start and end) about 430 bytes, so 1 GB holds about 2 million listens.
+
+### 14.4 The API on Vercel
+
+- **It runs our own build output** (`dist/main.js`). Letting Vercel compile the source fails its type check, and `vercel dev` drops the decorator metadata that Nest needs.
+- **Connections:** the Postgres pool closes idle connections after 5 seconds and is registered with Vercel (`attachDatabasePool`), so none are left open when a copy is paused. Opening a connection gives up after 10 seconds, which leaves time for Neon to wake.
+- **Nothing runs after the answer is sent**, so pausing a copy loses no work.
+- **Deploying never touches the database.** A person runs the migration first, so each migration must also work with the version that is still live.
+- **Checked on 2027-01-01 without an account:** Vercel's own build tool builds both services; the packed API (12 MB) starts on Node 24 and serves register, songs and health checks; through Vercel's local server, `/api/*` reaches the API with secure cookies and working limits.
+- **Not checked until the first deployment:** the region setting, which address the API sees for each visitor (`TRUST_PROXY_HOPS=1` is expected), start-up time and CPU use, and Neon and Upstash themselves.
+
+Memory, measured on a Mac on 2026-12-24 for the earlier VM plan: about 165 MB idle and 448 MB at peak under about 2,650 requests a second with a burst of logins.
 
 ### 14.5 Vercel monorepo configuration
 
-Create a Vercel project for `apps/web`, set its root directory to `apps/web`, and configure the install/build pipeline to work with the repository-root pnpm lockfile and Turborepo. Confirm workspace dependencies are available to the build; if the configured root prevents package access, follow Vercel's monorepo configuration guidance rather than duplicating packages or lockfiles.
+There is one Vercel project, linked to the repository root. `vercel.json` names the two services and builds each one with Turborepo, which builds the shared packages first. The website's private address for the API comes from a service binding.
 
-Vercel provides web deployment and CDN for the web project. The NestJS API is hosted elsewhere, so configure API ingress protection, TLS, rate limits and observability for the API host separately.
+Public routes are decided only there: `/api/*` goes to the API, which sees the path without `/api`, and the rest goes to the website. A test checks that this agrees with the path the browser client uses.
 
 ### 14.6 Cookies, domains and origins
 
@@ -1000,19 +995,18 @@ Cookie authentication works smoothly only when the browser treats the website an
 
 Option 1 needs no custom domain for the first demo; option 2 needs a domain (a small yearly cost).
 
-**Decision (2026-12-18): option 1** (ADR-014). The web app rewrites `/api/*` to the API host. In local development the rewrite targets `http://127.0.0.1:4000`. The traffic between the web host and the API host must still use TLS in production.
+**Decision (2026-12-18): option 1** (ADR-014). The web app rewrites `/api/*` to the API host. In local development the rewrite targets `http://127.0.0.1:4000`. On Vercel the same path is routed by `vercel.json` instead of the Next.js rewrite, so the browser still sees one origin (ADR-027).
 
 ### 14.7 Environment separation
 
 Use separate values for `development`, `preview/staging` and `production`:
 
 - `DATABASE_URL` — pooled PostgreSQL runtime URL.
-- `DIRECT_URL` — direct URL for migration tooling if needed.
+- `DIRECT_URL` — direct URL, used by migrations only. Without it they use `DATABASE_URL`. Set it where a person runs the migration, not on Vercel.
 - `REDIS_URL` — Upstash or local Redis.
-- `RUN_WORKER` — **planned, not built.** Would load job processors inside the API process; it appears only if a later phase adds jobs.
 - `JWT_ACCESS_SECRET` — server-only access token secret (at least 32 characters; the app rejects the placeholder).
 - `JWT_ACCESS_SECRET` is the only token secret: refresh tokens are opaque random values stored as hashes (see 12.1).
-- `API_URL` — web server only: where `/api/*` is forwarded. `WEB_ORIGIN` — the exact website origin the API accepts. `TRUST_PROXY_HOPS`, `RATE_LIMIT_ENABLED` — see 12.1.
+- `API_URL` — web server only: where the website reaches the API. On Vercel it is filled in by the service binding; do not set it by hand. `WEB_ORIGIN` — the exact website origin the API accepts. `TRUST_PROXY_HOPS`, `RATE_LIMIT_ENABLED` — see 12.1.
 - `AUDIUS_API_KEY` — only in the location permitted by provider docs; centralize provider access.
 - `AUDIUS_BEARER_TOKEN` — server-only if the integration actually requires it.
 - `GEMINI_API_KEY` — server-only, optional. Without it every AI search is a normal search.
@@ -1077,7 +1071,7 @@ These values are targets for load-test evaluation, not guaranteed outcomes. API 
 | Duplicate aggregate side effects in replay tests | zero |
 | Cache hit ratio for intended hot endpoints | measure baseline, then improve |
 
-If a target fails, inspect traces, SQL plans, cache behavior, connection pool and host metrics (especially memory on the VM) before adding infrastructure.
+If a target fails, inspect traces, SQL plans, cache behavior, connection pool and host metrics (especially CPU use on Vercel) before adding infrastructure.
 
 ---
 
@@ -1168,9 +1162,9 @@ Built without BullMQ (decided 2026-12-24; the first plan had BullMQ, a sweeper a
 
 ### Phase 6 — Deployment, observability and load tests
 
-- Deploy Next.js to Vercel from the monorepo.
-- Set up the Google Cloud e2-micro VM (budget alert first), HTTPS for the API, process supervision and swap; deploy the API as plain Node under systemd (no Docker, ADR-023), built in CI and never on the VM; measure its memory on the real VM. Fall back to Render's free web service if needed.
-- Configure Neon and Upstash; re-check current free-tier limits.
+- **6b (built, 2027-01-01):** the code is ready for Vercel: shared rate limits, connection handling, `vercel.json` (14, ADR-027). Nothing is deployed yet.
+- 6c accounts, 6d first deployment, 6e monitoring and load tests, 6f terms review and going live.
+- Configure Neon and Upstash (Singapore); re-check current free-tier limits.
 - CI checks: **built (6a, 2027-01-01)**. `.github/workflows/checks.yml` runs format, build, lint, types and all tests on every push and pull request, without secrets. Deployment gates are still to do.
 - Add k6 load tests for the expected traffic profile and the 1,000 virtual-user stress scenario, run from a location near the server and, separately, from a location representative of real users.
 - Test Redis and provider failure, process crashes, memory pressure and DB pool pressure.
@@ -1202,8 +1196,7 @@ TECH STACK (approved baseline):
 - Upstash Redis (cache; there is no job runner)
 - Gemini API (model ID confirmed in Google AI Studio before use)
 - Audius API
-- Vercel for web hosting
-- Google Cloud e2-micro VM for the API as plain Node under systemd (Render free web service as fallback)
+- Vercel for the website and the API, in one project (Render free web service as API fallback)
 - Docker Compose for local infrastructure only (Postgres, Redis); no Dockerfile
 - GitHub for source control
 
@@ -1230,7 +1223,7 @@ MANDATORY ARCHITECTURE RULES:
     requirement before enabling it.
 15. Do not claim performance or scalability without load-test evidence.
 
-CURRENT STATE: Phases 0 to 5 are built (see Section 17). Phase 6 needs approval. Do not
+CURRENT STATE: Phases 0 to 5 are built (see Section 17). Phase 6 is in progress; each slice needs approval. Do not
 create files outside the approved phase. Do not commit or push until the product owner
 has reviewed the changed files and test results.
 
@@ -1266,7 +1259,7 @@ Create one short ADR per decision, recording context, options, decision, trade-o
 | ADR-009 | Gemini is an optional discovery assistant, not the source of track truth | Accepted |
 | ADR-010 | pgvector added only after baseline recommendations and data corpus exist | Accepted |
 | ADR-011 | Scale based on measured load tests, not user-count assumptions | Accepted |
-| ADR-012 | Hosting: web on Vercel Hobby; API + worker as one process on a Google Cloud e2-micro VM; Render free web service as fallback; any paid hosting needs explicit approval. The API runs as plain Node under systemd (ADR-023) | Accepted |
+| ADR-012 | Hosting: web on Vercel Hobby; API + worker as one process on a Google Cloud e2-micro VM; Render free web service as fallback; any paid hosting needs explicit approval. History: on 2027-01-01 the VM was replaced by Vercel (ADR-027); the website, the Render fallback and the approval rule stay | Accepted (API part replaced by ADR-027) |
 | ADR-013 | Auth: email + password (Argon2id), short-lived access token + rotating refresh session in HttpOnly cookies, CSRF protection | Accepted |
 | ADR-014 | Cookie/origin strategy: the Next.js web app proxies `/api/*` to the API host (rewrite), so the browser only talks to the web origin. No custom domain needed; no CORS in production. Decided 2026-12-18. | Accepted |
 | ADR-015 | Database naming: tables and columns are camelCase (`userSessions.refreshTokenHash`), not snake_case; quote names in raw SQL. Decided 2026-12-18. | Accepted |
@@ -1277,10 +1270,11 @@ Create one short ADR per decision, recording context, options, decision, trade-o
 | ADR-020 | Web app as built: the layout follows Apple Music's web player (sidebar, player along the top, covers and rows), with a warm-neutral palette and no brand colour; one `<audio>` in the root layout so music survives navigation; player and list loading are plain classes tested without a browser; search runs on Enter, not while typing; play links are asked for on demand and never stored. Details in 4.1.1. Decided 2026-12-22. | Accepted |
 | ADR-021 | Library as built: playlists are private only (no visibility column); "recently played" is one row per song with a play count, not a log (the log is Phase 4); a song appears once per playlist; limits of 100 playlists, 1,000 songs per playlist and pages of 50 live in `packages/contracts`; reordering is a position endpoint under a row lock with a deferrable unique `(playlistId, position)`, not a whole-list reorder; times that page lists are `timestamptz(3)` so a JavaScript cursor cannot skip rows; another person's playlist is a plain 404; the website keeps likes and playlists in plain classes (`LikeStates`, `PlaylistsStore`) and applies changes at once, rolling back with a notice when the server refuses; a play is reported once when a song starts, never on resume or retry, and a failure never interrupts the music. Details in 4.1.2 and 8.2. Decided 2026-12-23. | Accepted |
 | ADR-022 | Playback events as built: one `playbackEvents` table (kinds `started` and `ended`) and `dailyTrackStats`, written with the recently-played row in **one transaction**, idempotent by a browser-made event id (primary key `(userId, id)`, `ON CONFLICT DO NOTHING`, counters change only for a new row). No queue, sweeper, `processedEvents` or sessions table; Redis is never touched. A play counts at the start. `POST /v1/playback/events` replaces `POST /v1/me/history` (removed). The browser keeps unsent events in a localStorage outbox (200 events, 7 days), labelled per user, and measures only the time audio is really playing. Options not chosen: BullMQ with a sweeper (an extra moving part and Upstash commands for work that fits in the request), progress events (more traffic, little value), a sessions table. Trade-offs accepted: the listened time comes from the browser; the hot song's daily row is a contention point (unmeasured, 10.3); a killed phone tab loses an end event. Whether a job runner is needed is decided in Phase 5. Decided 2026-12-24. | Accepted |
-| ADR-023 | Docker is for local development only. The API is deployed as plain Node under systemd on the e2-micro, built in CI and never on the 1 GB VM, started with `--max-old-space-size=256`. Reason: the VM has about 1 GB of RAM, the API needs 150 to 450 MB on its own (measured on a Mac, 14.4), and a container runtime would add its own cost; a simpler process is easier to measure. `infra/compose.yaml` stays for local Postgres and Redis. Revisit if the host changes (for example a platform that deploys containers). Decided 2026-12-24. | Accepted |
+| ADR-023 | Docker is for local development only. The API is deployed as plain Node under systemd on the e2-micro, built in CI and never on the 1 GB VM, started with `--max-old-space-size=256`. Reason: the VM has about 1 GB of RAM, the API needs 150 to 450 MB on its own (measured on a Mac, 14.4), and a container runtime would add its own cost; a simpler process is easier to measure. `infra/compose.yaml` stays for local Postgres and Redis. Revisit if the host changes (for example a platform that deploys containers). Decided 2026-12-24. History: the VM and systemd part was replaced by ADR-027; there is still no Docker in production. | Accepted (VM part replaced by ADR-027) |
 | ADR-024 | Recommendations as built: worked out inside the request with plain weighted scoring and kept in Redis for 30 minutes. No job runner, no `recommendationItems` table and no pgvector: the first answer takes about two seconds and nothing has to be ready beforehand. Reasons are data from the scoring (`artist`, `genre`, `trending`), not AI text. Spoken word is left out. Trade-offs accepted: a new like can take 30 minutes to count, the first visit is slower, and the weights are unmeasured guesses. Revisit if the first answer becomes too slow, or if suggestions must be ready in advance. Details in 11.1. Decided 2027-01-01. | Accepted |
 | ADR-025 | AI search as built: Gemini turns a sentence into at most three searches and Audius finds the songs. Gemini gets the sentence only. `gemini-3.1-flash-lite` was chosen by measurement: about one second and 270 tokens, where two larger free models took from 6 seconds to over 4 minutes and allow 20 requests a day instead of 500. One try with no retry, because a normal search is a good fallback. Limits are counted in Redis (10 per person and 400 in total a day) and there is no `aiUsage` table. Options not chosen: free AI gateways such as FreeLLMAPI and OmniRoute (meant for personal use, one more service on a 1 GB server, and text sent to many companies). Details in 11.2. Decided 2027-01-01. | Accepted |
 | ADR-026 | Songs by mood come from Audius's own mood labels, one label per mood, and a fixed word list decides when a search is a mood. Options not chosen: asking Gemini for every search (uses up the daily allowance and sends ordinary searches to Google) and replacing the title matches (someone typing "love" may want a song called Love). Details in 11.2.1. Decided 2027-01-01. | Accepted |
+| ADR-027 | The website and the API run as two services of one Vercel project in Singapore, replacing the Google Cloud VM (ADR-012, ADR-023). Reasons: no server to maintain, one address for both (so cookies stay first-party and the API is not behind a second proxy), the region is close to users in India, and no billing account with a possible charge for the public IP address. Limits that protect accounts and allowances are therefore counted in Redis. Options not chosen: the VM (US only when free, and the owner would run it), two Vercel projects (a second hop that hides the visitor's address), and Render (sleeps, then takes about a minute to wake; kept as the fallback). Trade-offs accepted: Services is in Beta, the plan is for non-commercial use only, and the CPU allowance is small. Details in 14. Decided 2027-01-01. | Accepted |
 
 ---
 
@@ -1324,7 +1318,9 @@ Create one short ADR per decision, recording context, options, decision, trade-o
 
 ### Deployment and measurement
 - [ ] Web deployment uses `apps/web` from the monorepo.
-- [ ] The API deploys as plain Node under systemd on the VM (no Docker), with HTTPS and a budget alert in place, and its memory is measured on the real VM.
+- [ ] The API runs on Vercel next to the website, and its CPU use is measured against the free allowance.
+- [ ] Rate limits see each visitor's own address on the real host.
+- [x] Rate limits hold across several copies of the API (6b: two copies, one real Redis).
 - [x] The cookie/origin approach (ADR-014) is implemented and tested in real browsers (2026-12-22, Chrome via the Next.js proxy).
 - [ ] No secrets are committed or bundled into the web app.
 - [ ] Free-tier limitations and any cost risks are documented.
@@ -1346,7 +1342,10 @@ Use official documentation as the authoritative source for installation, API det
 - Prisma documentation: https://www.prisma.io/docs
 - Neon connection pooling: https://neon.com/docs/connect/connection-pooling
 - Upstash Redis pricing/limits: https://upstash.com/docs/redis/overall/billing
-- Google Cloud free features (Always Free e2-micro): https://docs.cloud.google.com/free
+- Vercel Services: https://vercel.com/docs/services
+- Vercel Hobby plan: https://vercel.com/docs/plans/hobby
+- Neon plans: https://neon.com/docs/introduction/plans
+- Upstash eviction: https://upstash.com/docs/redis/features/eviction
 - Render free plan limitations (fallback): https://render.com/docs/free
 - Gemini API: https://ai.google.dev/gemini-api/docs
 - Audius API: https://docs.audius.co/api/

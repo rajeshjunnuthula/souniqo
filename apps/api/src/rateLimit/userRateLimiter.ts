@@ -1,5 +1,7 @@
+import type { ThrottlerStorage } from '@nestjs/throttler';
 import { ApiException } from '../common/apiException.js';
 import { describeWait } from './appThrottlerGuard.js';
+import { sharedKeyPrefix } from './sharedLimitKey.js';
 
 export interface UserRateLimit {
   limit: number;
@@ -7,62 +9,40 @@ export interface UserRateLimit {
   ttl: number;
 }
 
-interface Window {
-  startedAt: number;
-  count: number;
-}
-
-/** Above this many users in memory, finished windows are swept out. */
-const sweepAbove = 5000;
+const limiterName = 'searchPerUser';
+/** No extra punishment: a person can search again as soon as the window allows it. */
+const blockMs = 0;
 
 /**
- * Counts calls per user in fixed windows, in memory (right for one API process, like the IP
- * limits). The IP limiter runs before login is checked, so it cannot see who the user is.
+ * Counts searches per user, for every copy of the API together. The IP limiter runs before
+ * login is checked, so it cannot see who the user is.
  */
 export class UserRateLimiter {
-  private readonly windows = new Map<string, Window>();
-
   constructor(
     private readonly rule: UserRateLimit,
-    private readonly now: () => number,
+    private readonly storage: ThrottlerStorage,
     /** False only for automated tests (the same switch as the IP limits). */
     private readonly enabled: boolean = true,
   ) {}
 
   /** Counts one call, or throws 429 RATE_LIMITED if the user is over the limit. */
-  check(userId: string): void {
+  async check(userId: string): Promise<void> {
     if (!this.enabled) {
       return;
     }
-    const now = this.now();
-    const current = this.windows.get(userId);
-    if (current === undefined || now - current.startedAt >= this.rule.ttl) {
-      this.sweep(now);
-      this.windows.set(userId, { startedAt: now, count: 1 });
-      return;
-    }
-    if (current.count >= this.rule.limit) {
-      const seconds = Math.max(
-        1,
-        Math.ceil((current.startedAt + this.rule.ttl - now) / 1000),
-      );
+    const { isBlocked, timeToBlockExpire } = await this.storage.increment(
+      `${sharedKeyPrefix}${limiterName}:${userId}`,
+      this.rule.ttl,
+      this.rule.limit,
+      blockMs,
+      limiterName,
+    );
+    if (isBlocked) {
       throw new ApiException(
         429,
         'RATE_LIMITED',
-        `Too many searches. Try again in ${describeWait(seconds)}.`,
+        `Too many searches. Try again in ${describeWait(Math.max(1, timeToBlockExpire))}.`,
       );
-    }
-    current.count += 1;
-  }
-
-  private sweep(now: number): void {
-    if (this.windows.size < sweepAbove) {
-      return;
-    }
-    for (const [userId, window] of this.windows) {
-      if (now - window.startedAt >= this.rule.ttl) {
-        this.windows.delete(userId);
-      }
     }
   }
 }

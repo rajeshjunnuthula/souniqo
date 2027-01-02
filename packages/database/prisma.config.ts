@@ -9,7 +9,9 @@ if (existsSync(rootEnvFile)) {
   process.loadEnvFile(rootEnvFile);
 }
 
-const databaseUrl = process.env['DATABASE_URL'];
+// Migrations need a direct connection. A hosted database often gives the app a pooled address
+// in DATABASE_URL, so the direct one can be set separately.
+const databaseUrl = process.env['DIRECT_URL'] ?? process.env['DATABASE_URL'];
 
 export default defineConfig({
   schema: 'prisma/schema.prisma',

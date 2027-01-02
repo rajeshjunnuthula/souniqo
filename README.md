@@ -79,6 +79,17 @@ GitHub runs formatting, build, lint, type checks and all the tests on every push
 
 Lint needs `pnpm build` to have run once, because it reads the types of the built packages.
 
+## Deployment
+
+The plan is one [Vercel](https://vercel.com) project for the website and the API, with the database on [Neon](https://neon.com) and Redis on [Upstash](https://upstash.com), all in Singapore. It is **not live yet**.
+
+- **`vercel.json`** sends `/api/*` to the API and everything else to the website. It uses Vercel Services, which is in Beta.
+- **The API runs from its own build output** (`apps/api/dist/main.js`). `vercel dev` recompiles the source in a way NestJS cannot use, so use `pnpm dev` for local work.
+- **Creating the tables** is a separate step that a person runs: `pnpm db:migrateDeploy` with `DIRECT_URL` set to Neon's direct address. The app itself uses the pooled address in `DATABASE_URL`.
+- **Settings for the API:** `APP_ENV=production`, `WEB_ORIGIN`, `DATABASE_URL`, `REDIS_URL`, `JWT_ACCESS_SECRET`, `TRUST_PROXY_HOPS=1` and, if you want AI search, `GEMINI_API_KEY`.
+
+Details and open questions: blueprint section 14.
+
 ## Accounts and login
 
 Open <http://localhost:3000/register> to create an account, then log in at `/login`. The home page shows who is signed in.
@@ -86,7 +97,7 @@ Open <http://localhost:3000/register> to create an account, then log in at `/log
 - **How it works:** passwords use Argon2id. Login sets two HttpOnly cookies (a 15-minute access token and a rotating refresh token); page JavaScript cannot read either. The web app renews the access token quietly when it expires. Full design: blueprint section 12.1.
 - **Why `/api/...`:** the browser only talks to the website's own address. Next.js forwards `/api/*` to the API (`API_URL`, default `http://127.0.0.1:4000`), which keeps the cookies first-party. After changing `API_URL`, restart `pnpm dev`.
 - **Required in `.env`:** `JWT_ACCESS_SECRET`, at least 32 random characters. The placeholder from `.env.example` is rejected on purpose. Generate one with `openssl rand -hex 32`. Never commit `.env` and never print the secret.
-- **Rate limits** apply to login, register and refresh (for example 10 logins a minute per IP). If you lock yourself out while testing, wait a minute.
+- **Rate limits** apply to login, register and refresh (for example 10 logins a minute per IP). Login, register and search are counted in Redis, so several copies of the API share one count; without Redis each copy counts on its own. If you lock yourself out while testing, wait a minute.
 - **Tests:** `pnpm test:e2e` runs the auth flows against a real Postgres (`souniqotest`). The browser-level behaviour (cookies, silent renewal, redirects) was verified by hand in Chrome, not by an automated browser suite.
 
 ## Music catalog (Audius)
@@ -106,7 +117,7 @@ Five routes serve the music. All of them need a login; the audio itself is never
 - **Limits:** 30 searches or trending calls a minute per IP, 60 track or play-link calls a minute per IP, and 120 searches an hour per user (every distinct search is kept in Redis for a few hours).
 - **If Audius is down:** an older cached page is served if there is one, otherwise 502 `UPSTREAM_UNAVAILABLE`. If Postgres is down: 503. If Redis is down, the catalog keeps working without its cache.
 - **Settings** (both optional, see `.env.example`): `AUDIUS_API_URL` (https, default `https://api.audius.co`) and `AUDIUS_MONTHLY_REQUEST_LIMIT` (default 500000, the free plan). Warnings are logged at 80% of the month.
-- **Redis memory:** search pages are kept for 6 hours. On a hosted Redis (Upstash) set the eviction policy to `allkeys-lru` so a full database drops old entries instead of refusing writes.
+- **Redis memory:** search pages are kept for 6 hours. On a hosted Redis (Upstash) turn **Eviction** on, so a full database drops old entries instead of refusing writes.
 - **Tests:** `pnpm test:e2e` uses a fake music service, so it never touches the internet. `pnpm --filter @souniqo/api test:live` talks to the real Audius (about 16 requests) and fetches the first kilobyte of a real track. Run it after changing anything in `musicProviders/`.
 
 ## Recommendations and AI search

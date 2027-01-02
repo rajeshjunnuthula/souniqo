@@ -1,4 +1,5 @@
 import { Logger, Module } from '@nestjs/common';
+import type { ThrottlerStorage } from '@nestjs/throttler';
 import type { PrismaClient } from '@souniqo/database';
 import type { Redis } from 'ioredis';
 import type { Env } from '../env.js';
@@ -7,6 +8,7 @@ import {
   keyValueStoreToken,
   musicProviderToken,
   prismaToken,
+  rateLimitStorageToken,
   redisToken,
 } from '../infra/tokens.js';
 import { AudiusHttpClient } from '../musicProviders/audiusHttpClient.js';
@@ -83,11 +85,11 @@ function createProvider(env: Env, store: KeyValueStore): MusicProvider {
     },
     {
       provide: searchLimiterToken,
-      inject: [envToken],
-      useFactory: (env: Env): UserRateLimiter =>
+      inject: [envToken, rateLimitStorageToken],
+      useFactory: (env: Env, storage: ThrottlerStorage): UserRateLimiter =>
         new UserRateLimiter(
           rateLimits.catalogSearchPerUser,
-          () => Date.now(),
+          storage,
           env.RATE_LIMIT_ENABLED,
         ),
     },

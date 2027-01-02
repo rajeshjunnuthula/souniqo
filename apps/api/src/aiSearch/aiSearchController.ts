@@ -26,12 +26,12 @@ export class AiSearchController {
   @Throttle({ default: rateLimits.aiSearch })
   @HttpCode(200)
   @Post('music-search')
-  search(
+  async search(
     @Body(new ZodValidationPipe(aiSearchRequestSchema)) body: AiSearchRequest,
     @CurrentUser() auth: AuthContext,
   ): Promise<AiSearchResult> {
     // Shared with normal search, so this is not a way around that limit.
-    this.searchLimiter.check(auth.userId);
+    await this.searchLimiter.check(auth.userId);
     return this.aiSearch.search(auth.userId, body.text);
   }
 }

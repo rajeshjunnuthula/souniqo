@@ -17,7 +17,7 @@ export async function getApiStatus(
   baseUrl: string = process.env['API_URL'] ?? defaultApiUrl,
 ): Promise<ApiStatus> {
   try {
-    const response = await fetchImpl(`${baseUrl}/health/ready`, {
+    const response = await fetchImpl(new URL('/health/ready', baseUrl), {
       cache: 'no-store',
       signal: AbortSignal.timeout(timeoutMs),
     });

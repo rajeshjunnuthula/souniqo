@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
+import vercelConfig from '../../../../vercel.json';
 import nextConfig from '../../next.config';
 import { apiBasePath } from './api/apiPaths';
 
@@ -49,5 +50,20 @@ describe('the /api proxy rewrite', () => {
   it('fails loudly on a malformed API_URL', async () => {
     process.env['API_URL'] = 'not a url';
     await expect(rewrites()).rejects.toThrowError(/API_URL is not a valid URL/);
+  });
+});
+
+describe('the same rule on Vercel (vercel.json)', () => {
+  it('sends the path the browser client uses to the API, before the website gets the rest', () => {
+    expect(vercelConfig.rewrites).toEqual([
+      { source: `${apiBasePath}/(.*)`, destination: { service: 'api' } },
+      { source: '/(.*)', destination: { service: 'web' } },
+    ]);
+  });
+
+  it('removes that path again before the API sees it, like the local proxy', () => {
+    expect(vercelConfig.services.api.rewrites).toEqual([
+      { source: `${apiBasePath}/:path(.*)?`, destination: '/:path' },
+    ]);
   });
 });
