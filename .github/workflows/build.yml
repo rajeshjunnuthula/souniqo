@@ -1,0 +1,60 @@
+# Builds the app the way Vercel does and starts the packed API, so a build or start-up failure shows
+# here and not on the live site. Needs no secrets and no Vercel account.
+name: Build
+
+on:
+  push:
+    branches: ['**']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  build:
+    name: Build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+
+    # The same images as infra/compose.yaml. The password is a throwaway for this run only.
+    services:
+      postgres:
+        image: pgvector/pgvector:pg17
+        env:
+          POSTGRES_USER: souniqo
+          POSTGRES_PASSWORD: souniqo_dev
+          POSTGRES_DB: souniqo
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U souniqo -d souniqo"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+
+    env:
+      DATABASE_URL: postgresql://souniqo:souniqo_dev@127.0.0.1:5432/souniqo
+      REDIS_URL: redis://127.0.0.1:6379
+      TURBO_TELEMETRY_DISABLED: 1
+      VERCEL_TELEMETRY_DISABLED: 1
+
+    steps:
+      # Actions are pinned to a commit, because a version tag can be moved to other code.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/vercelBuild

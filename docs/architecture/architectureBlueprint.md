@@ -971,7 +971,9 @@ Storage is not the tight limit: measured with test data, a song takes about 330 
 
 ### 14.4 The API on Vercel
 
-- **It runs our own build output** (`dist/main.js`). Vercel checks that the start file exists before it builds, so `vercel.json` points at `apps/api/vercelEntry.js`, which only loads that output. Letting Vercel compile the source fails its type check, and `vercel dev` drops the decorator metadata that Nest needs.
+- **It runs our own build output.** Letting Vercel compile the source fails its type check, and `vercel dev` drops the decorator metadata that Nest needs. Vercel checks that the start file exists before it builds, so `vercel.json` points at the committed `apps/api/vercelEntry.js`; after the build it runs `main.js` from `outputDirectory`.
+- **That output is packed into one file** (`rolldown.config.ts` → `dist/vercel/main.js`). Vercel turns off `require()` of ES modules, which `@nestjs/throttler` (CommonJS) needs to load Nest 12 (ES modules only). Vercel's `NODE_OPTIONS` setting could turn it back on, but our own checks could not prove that it is respected.
+- **Deploying is a manual step.** `git.deploymentEnabled` is `false`. The Build workflow runs `vercel build` and starts the packed API under the same `require()` rule on every push. The Deploy workflow (run by hand, `main` only, after green Checks and Build) repeats that and uploads the same output, so what goes live is what was started.
 - **Connections:** the Postgres pool closes idle connections after 5 seconds and is registered with Vercel (`attachDatabasePool`), so none are left open when a copy is paused. Opening a connection gives up after 10 seconds, which leaves time for Neon to wake.
 - **Nothing runs after the answer is sent**, so pausing a copy loses no work.
 - **Deploying never touches the database.** A person runs the migration first, so each migration must also work with the version that is still live.

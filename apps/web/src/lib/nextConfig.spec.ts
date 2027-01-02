@@ -76,4 +76,8 @@ describe('the same rule on Vercel (vercel.json)', () => {
     expect(entrypoint).not.toMatch(/^dist\//);
     expect(existsSync(path.join(repoRoot, root, entrypoint))).toBe(true);
   });
+
+  it('never deploys on a push (the Deploy workflow does, after the checks)', () => {
+    expect(vercelConfig.git.deploymentEnabled).toBe(false);
+  });
 });
