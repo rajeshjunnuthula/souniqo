@@ -35,12 +35,12 @@ export class CatalogController {
 
   @Throttle({ default: rateLimits.catalogSearch })
   @Get('search')
-  search(
+  async search(
     @Query(new ZodValidationPipe(searchTracksQuerySchema))
     query: SearchTracksQuery,
     @CurrentUser() auth: AuthContext,
   ): Promise<TrackPage> {
-    this.searchLimiter.check(auth.userId);
+    await this.searchLimiter.check(auth.userId);
     return this.catalog.search(query);
   }
 

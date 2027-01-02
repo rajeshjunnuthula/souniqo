@@ -50,7 +50,8 @@ export async function prepareTestDatabase(): Promise<string> {
   try {
     execFileSync('pnpm', ['exec', 'prisma', 'migrate', 'deploy'], {
       cwd: packageDir,
-      env: { ...process.env, DATABASE_URL: testUrl },
+      // Both, because migrations prefer DIRECT_URL, which may point at a live database.
+      env: { ...process.env, DATABASE_URL: testUrl, DIRECT_URL: testUrl },
       stdio: 'pipe',
     });
   } catch (error) {

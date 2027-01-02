@@ -100,15 +100,13 @@ describe('InterpretationCache', () => {
 });
 
 describe('AiSearchController', () => {
-  it('counts towards the same per-person limit as normal search', () => {
+  it('counts towards the same per-person limit as normal search', async () => {
     const { service, interpret } = setUp();
     const limiter = {
-      check: vi.fn((): void => {
-        throw new Error('Too many searches');
-      }),
+      check: vi.fn(() => Promise.reject(new Error('Too many searches'))),
     };
     const controller = new AiSearchController(service, limiter);
-    expect(() =>
+    await expect(
       controller.search(
         { text: 'jazz' },
         {
@@ -117,7 +115,7 @@ describe('AiSearchController', () => {
           user: { id: 'ann', email: 'ann@example.com', displayName: 'Ann' },
         },
       ),
-    ).toThrow('Too many searches');
+    ).rejects.toThrow('Too many searches');
     expect(limiter.check).toHaveBeenCalledWith('ann');
     expect(interpret).not.toHaveBeenCalled();
   });
