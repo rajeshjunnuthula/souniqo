@@ -1,0 +1,24 @@
+# Used by both build.yml and deploy.yml, so what goes live is built exactly like what was checked.
+name: Vercel build
+description: Builds the app the way Vercel does, then starts the packed API. Needs no Vercel account.
+
+runs:
+  using: composite
+  steps:
+    # Takes the pnpm version from `packageManager` in package.json.
+    - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      with:
+        node-version-file: .nvmrc
+        cache: pnpm
+    - run: pnpm install --frozen-lockfile
+      shell: bash
+    # Names the Vercel project. These are identifiers, not secrets.
+    - run: |
+        mkdir -p .vercel
+        echo '{"projectId":"prj_4WWQssmR6OrFEwx9PG2EOc2Dl6CY","orgId":"team_rpgF6KASvR1c6CLRXUbF7MZQ","settings":{"framework":"services","nodeVersion":"26.x"}}' > .vercel/project.json
+      shell: bash
+    - run: pnpm dlx vercel@69.11.1 build --prod --yes
+      shell: bash
+    - run: pnpm --filter @souniqo/api run check:vercel
+      shell: bash
